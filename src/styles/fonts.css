@@ -28,3 +28,10 @@
   font-weight: 700;
   font-display: swap;
 }
+/* The app's own Quran face, with the missing Quranic marks merged and anchored. */
+@font-face {
+  font-family: 'Panorama Naskh';
+  src: url('../fonts/panorama-naskh-quran.otf') format('opentype');
+  font-weight: 400;
+  font-display: swap;
+}

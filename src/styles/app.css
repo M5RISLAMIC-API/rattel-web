@@ -65,6 +65,7 @@ html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
 }
 
 body {
@@ -366,7 +367,7 @@ input {
 }
 
 .card__quran {
-  font-family: 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', serif;
   font-size: 21px;
   line-height: 1.85;
   padding: 6px 0;
@@ -725,6 +726,7 @@ input {
   backdrop-filter: blur(14px);
   border-block: 1px solid var(--stroke);
   cursor: pointer;
+  flex: none;
 }
 
 .pinned__art {
@@ -1216,7 +1218,7 @@ input {
 
 .hero__ayah {
   margin-top: 10px;
-  font-family: 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', serif;
   font-size: 21px;
   line-height: 1.85;
   color: var(--text);
@@ -1606,7 +1608,7 @@ input {
 }
 
 .ayah__text {
-  font-family: 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', serif;
   font-size: 22px;
   line-height: 1.9;
   color: var(--text);
@@ -2018,7 +2020,7 @@ input {
 }
 
 .ayah-hero__text {
-  font-family: 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', serif;
   font-size: 24px;
   line-height: 1.75;
   padding-top: 6px;
@@ -2104,4 +2106,523 @@ input {
   padding: 0 16px 8px;
   font-size: 11.5px;
   color: var(--danger);
+}
+
+/* ---------- desktop: a web shell, not a phone ---------- */
+
+.app__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+@media (min-width: 900px) {
+  body {
+    background:
+      radial-gradient(58% 46% at 50% -6%, var(--glow), transparent 62%),
+      radial-gradient(42% 42% at 94% 104%, var(--glow), transparent 70%),
+      var(--bg);
+  }
+
+  .app {
+    flex-direction: row;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .app__body {
+    flex-direction: column;
+  }
+
+  /* ---- the sidebar ---- */
+
+  .tabbar {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    flex: none;
+    width: 232px;
+    height: 100dvh;
+    padding: 22px 14px;
+    border-top: 0;
+    border-inline-end: 1px solid var(--stroke);
+    background: color-mix(in srgb, var(--bg-elev) 72%, transparent);
+    backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  .tabbar::before {
+    content: 'رتّل';
+    display: block;
+    padding: 0 10px 18px;
+    font-family: 'Tajawal', system-ui, sans-serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: 0.4px;
+  }
+
+  .tabbar__item {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 11px 12px;
+    border-radius: 14px;
+    font-size: 14px;
+  }
+
+  .tabbar__item:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--card) 60%, transparent);
+  }
+
+  .tabbar__item.is-active {
+    color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .tabbar__icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .tabbar__label {
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .tabbar__pill {
+    display: none;
+  }
+
+  /* the pinned mini player follows the reading column */
+  .app__body > .mini {
+    width: auto;
+    max-width: 820px;
+    margin-inline: auto;
+    margin-bottom: 10px;
+  }
+
+  /* ---- the chat column ---- */
+
+  .chat__head,
+  .thread,
+  .composer {
+    width: 100%;
+    max-width: 820px;
+    margin-inline: auto;
+  }
+
+  .chat__head {
+    padding: 18px 20px 12px;
+  }
+
+  .thread {
+    padding: 8px 20px 20px;
+    gap: 12px;
+  }
+
+  .composer {
+    padding: 12px 20px;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .pinned {
+    width: 100%;
+    max-width: 820px;
+    margin-inline: auto;
+    padding: 10px 20px;
+  }
+
+  .screen__body .page,
+  .screen__body .reader {
+    max-width: 820px;
+    margin-inline: auto;
+    width: 100%;
+  }
+
+  /* ---- the verse card uses the width ---- */
+
+  .card__quran {
+    font-size: 27px;
+    line-height: 1.9;
+  }
+
+  .card__ref {
+    font-size: 12.5px;
+  }
+
+  /* ---- the reciter player lies flat: photo, name, controls in one row ---- */
+
+  .ip {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 16px;
+    padding-top: 2px;
+  }
+
+  .ip__art {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+  }
+
+  .ip__name {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    font-size: 16px;
+  }
+
+  .ip__rewaya {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .ip__meta {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .ip__times {
+    grid-column: 2;
+    grid-row: 4;
+    margin-top: 4px;
+  }
+
+  .ip__controls {
+    grid-column: 3;
+    grid-row: 1 / span 4;
+    margin-top: 0;
+  }
+
+  .ip__note {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    margin-top: 8px;
+  }
+
+  /* ---- the small ayah strip, a little roomier ---- */
+
+  .ayahbar {
+    padding: 10px 14px 9px;
+  }
+
+  .ayahbar__art {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* ---- overlays cover the reading column ---- */
+
+  .player__sheet,
+  .sheet__panel,
+  .page-overlay__panel {
+    max-width: 820px;
+  }
+
+  .toast {
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* ---------- the strip under an ayah: one owner, shown small ---------- */
+
+.ayahbar {
+  margin-top: 10px;
+  padding: 9px 11px 7px;
+  background: var(--card-alt);
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+}
+
+.ayahbar__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ayahbar__art {
+  flex: none;
+  border-radius: 11px;
+  object-fit: cover;
+}
+
+.ayahbar__text {
+  min-width: 0;
+}
+
+.ayahbar__name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ayahbar__sub {
+  font-size: 11px;
+  color: var(--text-mute);
+}
+
+.ayahbar__time {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.ayahbar__btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.ayahbar__bar {
+  margin-top: 7px;
+}
+
+.ayahbar__pick {
+  margin-top: 9px;
+}
+
+.ayahbar__list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ---------- the reciter panel beside the chat ---------- */
+
+.rpanel {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  z-index: 66;
+  display: flex;
+  flex-direction: column;
+  width: 384px;
+  max-width: 100%;
+  background: var(--bg-elev);
+  border-inline-end: 1px solid var(--stroke);
+  box-shadow: var(--shadow);
+}
+
+.rpanel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 10px;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.rpanel__title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rpanel__sub {
+  font-size: 11.5px;
+  color: var(--text-mute);
+  margin-top: 2px;
+}
+
+.rpanel__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--stroke);
+  color: var(--text-dim);
+  flex: none;
+}
+
+.rpanel__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 14px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--stroke);
+  color: var(--text-mute);
+}
+
+.rpanel__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.rpanel__list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px 16px;
+}
+
+.rpanel__item {
+  border-radius: 14px;
+  margin-bottom: 4px;
+}
+
+.rpanel__item.is-open {
+  background: color-mix(in srgb, var(--card) 70%, transparent);
+}
+
+.rpanel__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+}
+
+.rpanel__person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.rpanel__art {
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.rpanel__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rpanel__name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.rpanel__meta {
+  font-size: 11px;
+  color: var(--text-mute);
+}
+
+.rpanel__pick {
+  flex: none;
+}
+
+.rpanel__surahs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+}
+
+.rpanel__surah {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  text-align: start;
+}
+
+.rpanel__surah:hover {
+  background: var(--card-alt);
+  color: var(--text);
+}
+
+.rpanel__ayahs {
+  font-size: 11px;
+  color: var(--text-mute);
+}
+
+@media (max-width: 899px) {
+  .rpanel {
+    inset-inline: 0;
+    width: auto;
+    border-inline-end: 0;
+  }
+}
+
+.rpanel__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+/* ---------- reading mode: the surah, with its tafsir beside the ayat ---------- */
+
+.page-overlay__panel--wide {
+  max-width: 1280px;
+}
+
+.reader-layout.is-wide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 26px;
+  align-items: start;
+  padding: 4px 24px 32px;
+}
+
+.reader-layout.is-wide .reader {
+  padding: 0;
+}
+
+.reader-layout.is-wide .ayah {
+  cursor: pointer;
+}
+
+.reader-layout.is-wide .ayah.is-selected {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--stroke));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+.reader-tafsir {
+  position: sticky;
+  top: 8px;
+  padding: 14px 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--stroke);
+  border-radius: 18px;
+}
+
+.reader-tafsir__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.reader-tafsir__body {
+  font-size: 14.5px;
+  line-height: 1.9;
+  color: var(--text-dim);
+  max-height: calc(100dvh - 260px);
+  overflow-y: auto;
+  white-space: pre-wrap;
 }

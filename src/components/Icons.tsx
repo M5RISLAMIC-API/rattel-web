@@ -184,3 +184,12 @@ export const IconRadio = (p: IconProps) => (
     <path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 16.5a6.4 6.4 0 0 0 0-9M4.6 4.6a10.5 10.5 0 0 0 0 14.8M19.4 19.4a10.5 10.5 0 0 0 0-14.8" />
   </Svg>
 )
+
+export const IconPeople = ({ size = 20, ...rest }: IconProps) => (
+  <Svg size={size} {...rest}>
+    <circle cx="9" cy="8" r="3.2" />
+    <path d="M3.6 19.2c.5-2.9 2.7-4.6 5.4-4.6s4.9 1.7 5.4 4.6" />
+    <path d="M16 5.6a3 3 0 0 1 0 5.6" />
+    <path d="M17.2 14.8c2 .5 3.3 2 3.7 4.4" />
+  </Svg>
+)

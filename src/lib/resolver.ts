@@ -1,3 +1,4 @@
+import { hasVerifiedAudio } from './audioSources'
 import * as C from './corpus'
 import { matchPhrase, phrase } from './normalizer'
 import { surahForms } from './gazetteer'
@@ -32,12 +33,14 @@ export function stripPrefix(token: string): string {
   return t.replace(/^ال/, '')
 }
 
-export function reciterByName(query: string, readers: Reciter[]): Reciter | null {
+export function reciterByName(query: string, readers: Reciter[], preferSurah?: number): Reciter | null {
   const q = C.normalize(query).trim()
   if (q.length < 2) return null
   let best: Reciter | null = null
   let bestScore = 0
   let bestLength = 0
+  let bestFits = false
+  let bestVerified = false
   for (const r of readers) {
     const name = C.normalize(r.name)
     const english = C.normalize(r.englishName)
@@ -65,9 +68,23 @@ export function reciterByName(query: string, readers: Reciter[]): Reciter | null
                   : id.includes(q)
                     ? 1
                     : 0
-    if (score > bestScore || (score === bestScore && score > 0 && name.length > bestLength)) {
+    // Three entries can carry «المنشاوي». On a tie the one whose audio we can
+    // verify wins first, then the one who recorded the asked-for surah: the
+    // listings we cannot point at play the wrong surah or nothing at all.
+    const verified = hasVerifiedAudio(r.id)
+    const fits = preferSurah ? hasSurah(r, preferSurah) : true
+    const better =
+      score > bestScore ||
+      (score === bestScore &&
+        score > 0 &&
+        ((verified && !bestVerified) ||
+          (verified === bestVerified && fits && !bestFits) ||
+          (verified === bestVerified && fits === bestFits && name.length > bestLength)))
+    if (better) {
       bestScore = score
       bestLength = name.length
+      bestFits = fits
+      bestVerified = verified
       best = r
     }
   }

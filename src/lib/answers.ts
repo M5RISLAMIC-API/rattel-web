@@ -41,17 +41,33 @@ function surahMeta(number: number): string {
 }
 
 /** The reciter a request resolves to, and the queue that follows from it. */
+export type PlayResolution = {
+  reciter: Reciter
+  queue: Track[]
+  start: number
+  /**
+   * Set when this reciter has no recording of the asked-for surah. The queue is
+   * empty: the caller must say so rather than quietly start somewhere else.
+   */
+  missing?: boolean
+}
+
 export function resolvePlay(
   surahNumber: number,
   reciterQuery: string,
   rewaya: string,
   readers: Reciter[],
-): { reciter: Reciter; queue: Track[]; start: number } | null {
+): PlayResolution | null {
   if (!readers.length) return null
-  const base = reciterQuery ? reciterByName(reciterQuery, readers) : null
+  const base = reciterQuery ? reciterByName(reciterQuery, readers, surahNumber) : null
   const pick = base ?? readers.find((r) => hasSurah(r, surahNumber)) ?? readers[0]
   const chosen = (rewaya ? tilawaFor(pick, readers, rewaya) : null) ?? firstTilawa(pick, readers)
-  const numbers = chosen.surahs.length ? chosen.surahs : Array.from({ length: 114 }, (_, i) => i + 1)
+  // A reciter's folder does not always hold all 114. Starting the queue at its
+  // first entry would play a different surah than the one he asked for.
+  if (!hasSurah(chosen, surahNumber)) return { reciter: chosen, queue: [], start: 0, missing: true }
+  const numbers = (chosen.surahs.length ? chosen.surahs.slice() : Array.from({ length: 114 }, (_, i) => i + 1)).sort(
+    (a, b) => a - b,
+  )
   const queue: Track[] = numbers.map((n) => ({
     title: 'سورة ' + (C.surah(n)?.name ?? ''),
     subtitle: chosen.name + (chosen.rewaya ? ' · ' + chosen.rewaya : ''),
@@ -86,8 +102,8 @@ function stripRequestWords(text: string, readers: Reciter[]): string {
 
 /** The text-search answer: the closest ayah, named, with the reciter he asked for. */
 function ayahSearchMessages(hits: { surah: number; number: number }[], request: string, ctx: AnswerContext): Message[] {
-  const reciter = reciterByName(request, ctx.readers)
   return hits.slice(0, 2).map((hit) => {
+    const reciter = reciterByName(request, ctx.readers, hit.surah)
     const chosen = reciter ? firstTilawa(reciter, ctx.readers) : null
     const note =
       chosen && !ayahFile(chosen.id, hit.surah, hit.number)
@@ -262,7 +278,7 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
 
   if (p.ayahNumber > 0 && p.surahNumber > 0) {
     // A named ayah («آية الكرسي») still carries the reciter he asked for.
-    const named = reciterByName(t, ctx.readers)
+    const named = reciterByName(t, ctx.readers, p.surahNumber)
     const chosen = named ? firstTilawa(named, ctx.readers) : null
     const note =
       chosen && !ayahFile(chosen.id, p.surahNumber, p.ayahNumber)
@@ -276,11 +292,33 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   }
 
   if (p.surahNumber > 0) {
-    const named = reciterByName(t, ctx.readers)?.name ?? ''
+    const named = reciterByName(t, ctx.readers, p.surahNumber)?.name ?? ''
     const reciter = p.reciterQuery || named || ctx.lastReciter
     const resolved = resolvePlay(p.surahNumber, reciter, p.rewayaQuery, ctx.readers)
     const hasRewaya =
       !p.rewayaQuery || !resolved || !tilawaFor(resolved.reciter, ctx.readers, p.rewayaQuery)
+    if (resolved?.missing) {
+      const surahName = C.surah(p.surahNumber)?.name ?? ''
+      const alt = ctx.readers.find((r) => hasSurah(r, p.surahNumber) && r.id !== resolved.reciter.id)
+      return {
+        messages: [
+          bot({
+            kind: 'text',
+            lines: [
+              {
+                text: `${resolved.reciter.name} مالوش تسجيل لسورة ${surahName} عندنا، فمش هشغّل سورة تانية مكانها.`,
+                variant: 'body',
+              },
+              ...(alt
+                ? [{ text: `السورة دي متاحة عند ${alt.name} لو تحب.`, variant: 'mute' as const }]
+                : []),
+            ],
+          }),
+        ],
+        remember: { surah: p.surahNumber },
+        robot: 'idle',
+      }
+    }
     return {
       messages: [
         bot({

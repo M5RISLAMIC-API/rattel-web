@@ -6,8 +6,9 @@ import * as C from '../lib/corpus'
 import { ayahFile } from '../lib/audioSources'
 import { resolvePlay } from '../lib/answers'
 import { cachedReaders, ensureReaders, ensureRadios } from '../lib/library'
-import { firstTilawa, reciterByName } from '../lib/resolver'
+import { firstTilawa, hasSurah, reciterByName } from '../lib/resolver'
 import { thumbById, thumbByUrl } from '../lib/images'
+import { DEFAULT_TAFSIR, TAFSIRS, fetchEdition, labelOf, rememberTafsir, storedTafsir } from '../lib/tafsir'
 import type { AudioItem, RadioStation, Reciter, Sheikh, Speaker } from '../lib/types'
 import { usePlayer } from '../state/player'
 import type { AudioEntry } from './AudioScreen'
@@ -28,7 +29,7 @@ function PageHead({ title, sub, onClose }: { title: string; sub?: string; onClos
   )
 }
 
-function Overlay({ children }: { children: React.ReactNode }) {
+function Overlay({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   return (
     <motion.div
       className="page-overlay"
@@ -37,9 +38,21 @@ function Overlay({ children }: { children: React.ReactNode }) {
       exit={{ opacity: 0, y: 10 }}
       transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
     >
-      <div className="page-overlay__panel">{children}</div>
+      <div className={`page-overlay__panel ${wide ? 'page-overlay__panel--wide' : ''}`.trim()}>{children}</div>
     </motion.div>
   )
+}
+
+/** True from the width where a surah and its tafsir can sit side by side. */
+function useWideReading(): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1100px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1100px)')
+    const on = () => setWide(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return wide
 }
 
 function lastReciterName(): string {
@@ -58,6 +71,13 @@ export function SurahPage({
   const player = usePlayer()
   const [ready, setReady] = useState(C.corpusReady())
   const [playing, setPlaying] = useState<number | null>(null)
+  const [notice, setNotice] = useState('')
+  const wide = useWideReading()
+  const [selected, setSelected] = useState(focusAyah ?? 1)
+  const [tafsirId, setTafsirId] = useState(() => storedTafsir() || DEFAULT_TAFSIR)
+  const [tafsirText, setTafsirText] = useState('')
+  const [tafsirState, setTafsirState] = useState<'loading' | 'done' | 'error'>('loading')
+  const [picker, setPicker] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const focusRef = useRef<HTMLDivElement>(null)
 
@@ -75,14 +95,39 @@ export function SurahPage({
   const surah = C.surah(surahNumber)
   const ayahs = ready ? C.ayahs(surahNumber) : []
 
+  // Reading mode: the tafsir of the ayah beside the ayat, on a wide screen.
+  useEffect(() => {
+    if (!wide) return
+    let alive = true
+    setTafsirState('loading')
+    void fetchEdition(tafsirId, surahNumber, selected)
+      .then((text) => {
+        if (!alive) return
+        setTafsirText(text)
+        setTafsirState('done')
+      })
+      .catch(() => {
+        if (alive) setTafsirState('error')
+      })
+    return () => {
+      alive = false
+    }
+  }, [wide, tafsirId, surahNumber, selected])
+
   const playSurah = () => {
     const resolved = resolvePlay(surahNumber, lastReciterName(), '', cachedReaders())
-    if (resolved) player.playQueue(resolved.queue, resolved.start)
+    if (!resolved) return
+    if (resolved.missing) {
+      setNotice(`${resolved.reciter.name} مالوش تسجيل لسورة ${surah?.name ?? ''} عندنا.`)
+      return
+    }
+    setNotice('')
+    player.playQueue(resolved.queue, resolved.start)
   }
 
   const playAyah = (ayahNumber: number) => {
     const readers = cachedReaders()
-    const pick = reciterByName(lastReciterName(), readers) ?? readers[0]
+    const pick = reciterByName(lastReciterName(), readers, surahNumber) ?? readers[0]
     if (!pick) return
     const chosen = firstTilawa(pick, readers)
     const url = ayahFile(chosen.id, surahNumber, ayahNumber)
@@ -95,31 +140,53 @@ export function SurahPage({
         url,
         image: chosen.imgUrl,
       })
-    } else {
+    } else if (hasSurah(chosen, surahNumber)) {
       playSurah()
+    } else {
+      setNotice(`${chosen.name} مالوش تسجيل آية-بآية ولا تسجيل لسورة ${name} عندنا.`)
     }
   }
 
   return (
-    <Overlay>
+    <Overlay wide={wide}>
       <PageHead
         title={'سورة ' + (surah?.name ?? '')}
         sub={surah ? `${arabic(surah.ayahs)} آية · ${surah.type}` : undefined}
         onClose={onClose}
       />
       <div className="screen__body scroll" ref={listRef}>
+        {notice ? (
+          <div className="empty" style={{ paddingTop: 10 }}>
+            {notice}
+          </div>
+        ) : null}
+        <div className={`reader-layout ${wide ? 'is-wide' : ''}`}>
         <div className="reader">
           {ayahs.map((ayah) => (
             <div
               key={ayah.number}
               ref={ayah.number === focusAyah ? focusRef : undefined}
-              className={`ayah ${playing === ayah.number ? 'is-playing' : ''}`}
-              onClick={() => playAyah(ayah.number)}
+              className={`ayah ${playing === ayah.number ? 'is-playing' : ''} ${wide && selected === ayah.number ? 'is-selected' : ''}`}
+              onClick={() => (wide ? setSelected(ayah.number) : playAyah(ayah.number))}
             >
               <div className="ayah__text">{ayah.text}</div>
               <div className="ayah__meta">
                 <span>{arabic(ayah.number)}</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--primary)' }}>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    playAyah(ayah.number)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      playAyah(ayah.number)
+                    }
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--primary)' }}
+                >
                   <IconPlay size={12} />
                   تشغيل
                 </span>
@@ -127,6 +194,45 @@ export function SurahPage({
             </div>
           ))}
           {!ready ? <div className="empty">جارٍ تحضير المصحف…</div> : null}
+        </div>
+        {wide ? (
+          <aside className="reader-tafsir">
+            <div className="reader-tafsir__head">
+              <span className="reading-title">
+                تفسير الآية {arabic(selected)}
+              </span>
+              <button type="button" className="chip" onClick={() => setPicker((v) => !v)}>
+                {labelOf(tafsirId)}
+              </button>
+            </div>
+            {picker ? (
+              <div className="edition-list" style={{ marginBottom: 10 }}>
+                {TAFSIRS.map((edition) => (
+                  <button
+                    key={edition.id}
+                    type="button"
+                    className={`edition-item ${edition.id === tafsirId ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setTafsirId(edition.id)
+                      rememberTafsir(edition.id)
+                      setPicker(false)
+                    }}
+                  >
+                    <span className="grow" style={{ textAlign: 'start' }}>
+                      {edition.label}
+                    </span>
+                    {edition.id === tafsirId ? <span>✓</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="reader-tafsir__body">
+              {tafsirState === 'loading' ? 'جارٍ تحميل التفسير…' : null}
+              {tafsirState === 'error' ? 'تعذّر تحميل التفسير الآن، حاول مرة أخرى' : null}
+              {tafsirState === 'done' ? tafsirText : null}
+            </div>
+          </aside>
+        ) : null}
         </div>
       </div>
     </Overlay>

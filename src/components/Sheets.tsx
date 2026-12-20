@@ -157,6 +157,13 @@ function shortOrigin(origin: string): string {
 }
 
 /** المظهر، الخادم المتصل، وذاكرة الـAPI — the screen the app's settings activity carries. */
+/** The build id Vite stamps into index.html, so a stale copy is visible at a glance. */
+function buildLabel(): string {
+  const id = (window as unknown as { __BUILD__?: string }).__BUILD__ ?? ''
+  if (!id || id.length < 12) return 'تطوير'
+  return `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)} ${id.slice(8, 10)}:${id.slice(10, 12)}`
+}
+
 export function SettingsSheet({ onClose }: { onClose: () => void }) {
   const { mode, setMode } = useTheme()
   const [origin, setOrigin] = useState(Api.origin())
@@ -245,7 +252,7 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
             </button>
             <span className="mute" style={{ fontSize: 11.5 }}>
               {cleared === null
-                ? `${arabic(stats.entries)} قائمة محفوظة (${arabic(Math.round(stats.bytes / 1024))} ك.ب) — آخر نسخة سليمة من كل قائمة تُحفظ هنا لتعمل الواجهة بدون شبكة، والطلب التالي يتأكد بـETag قبل ما ينزّل تاني.`
+                ? `${arabic(stats.entries)} قائمة محفوظة (${arabic(Math.round(stats.bytes / 1024))} ك.ب) — آخر نسخة سليمة من كل قائمة تُحفظ هنا وتُستخدم لمدة ١٥ دقيقة بدون طلب جديد، وبعدها يُعاد جلبها. مسار التحقق الشرطي (ETag) جاهز ومستني الخادم يبعته.`
                 : `تم مسح ${arabic(cleared)} نسخة محفوظة.`}
             </span>
             <button type="button" className="chip" style={{ alignSelf: 'flex-start' }} onClick={clearChat}>
@@ -256,7 +263,10 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
           <div className="settings-block" style={{ paddingBottom: 8 }}>
             <span className="settings-label">عن التطبيق</span>
             <span className="mute" style={{ fontSize: 11.5 }}>
-              رتّل للويب · 1.14.3 — نفس منتج تطبيق أندرويد، بقائمة تشغيل واحدة وأربعة أزرار تحكم.
+              رتّل للويب · 1.15.0 — نسخة سطح المكتب: شريط تنقل جانبي، عمود قراءة أوسع، ومشغل أفقي. نفس منتج تطبيق أندرويد بقائمة تشغيل واحدة.
+            </span>
+            <span className="mute" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+              نسخة البناء: {buildLabel()}
             </span>
           </div>
         </div>

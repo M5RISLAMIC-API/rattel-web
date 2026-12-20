@@ -123,8 +123,9 @@ export async function get(path: string): Promise<string> {
 
 /**
  * Same as get(), but cached: the last good body is kept in localStorage and its
- * ETag is replayed as If-None-Match, so an unchanged payload costs headers only
- * (the worker answers 304). A worker outage still shows the previous list.
+ * The payload is kept and reused inside a freshness window, and its ETag is
+ * replayed as If-None-Match when the worker exposes one, so an unchanged payload
+ * costs headers only. A worker outage still shows the previous list.
  */
 export async function getCached(path: string, force = false): Promise<string> {
   const key = 'api:' + hashCode(path)

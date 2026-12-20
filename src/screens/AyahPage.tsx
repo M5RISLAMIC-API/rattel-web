@@ -55,6 +55,7 @@ export function AyahPage({
   const [translationState, setTranslationState] = useState<'loading' | 'done' | 'error'>('loading')
   const [picker, setPicker] = useState<Picker>(null)
   const [copied, setCopied] = useState(false)
+  const [noAudio, setNoAudio] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -102,9 +103,9 @@ export function AyahPage({
   }, [])
 
   const play = () => {
-    if (!playAyahWith(player, surahNumber, ayahNumber, lastReciterName())) {
-      playSurahWith(player, surahNumber, lastReciterName())
-    }
+    if (playAyahWith(player, surahNumber, ayahNumber, lastReciterName())) return
+    if (playSurahWith(player, surahNumber, lastReciterName())) return
+    setNoAudio(true)
   }
 
   const copy = async () => {
@@ -192,6 +193,11 @@ export function AyahPage({
               </div>
             </div>
 
+            {noAudio ? (
+              <div className="reading-body" style={{ color: 'var(--text-mute)', fontSize: 13 }}>
+                القارئ اللي اخترته مالوش تسجيل للسورة دي عندنا.
+              </div>
+            ) : null}
             <div className="reading-actions">
               <button type="button" className="chip" onClick={play}>
                 تشغيل الآية

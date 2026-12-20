@@ -44,6 +44,9 @@ export function App() {
 
   return (
     <div className="app" data-mini={tab !== 'chat' && Boolean(player.current) ? 'true' : 'false'}>
+      {/* Everything that scrolls or sits above the nav lives in one column; on a
+          wide window the nav moves beside it and this column takes the width. */}
+      <div className="app__body">
       <div style={{ display: tab === 'chat' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
         <ChatScreen
           onOpenVideo={openVideo}
@@ -97,6 +100,7 @@ export function App() {
       )}
 
       {tab !== 'chat' && <MiniPlayer onOpen={() => setPlayerOpen(true)} />}
+      </div>
 
       <TabBar tab={tab} onChange={setTab} />
 

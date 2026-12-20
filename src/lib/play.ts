@@ -32,8 +32,13 @@ export function playAyahWith(api: PlayApi, surah: number, ayah: number, reciterN
   return true
 }
 
-/** The whole surah as a queue for the named (or default) reciter. */
-export function playSurahWith(api: PlayApi, surah: number, reciterName = ''): void {
+/**
+ * The whole surah as a queue for the named (or default) reciter. False when that
+ * reciter has no recording of this surah — nothing is started in its place.
+ */
+export function playSurahWith(api: PlayApi, surah: number, reciterName = ''): boolean {
   const resolved = resolvePlay(surah, reciterName, '', cachedReaders())
-  if (resolved) api.playQueue(resolved.queue, resolved.start)
+  if (!resolved || resolved.missing) return false
+  api.playQueue(resolved.queue, resolved.start)
+  return true
 }

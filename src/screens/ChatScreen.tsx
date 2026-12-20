@@ -15,7 +15,9 @@ import type { AudioItem, Reciter, Track, VideoCard } from '../lib/types'
 import { useVoiceInput } from '../lib/voice'
 import { usePlayer } from '../state/player'
 import { DownloadPill } from '../components/DownloadPill'
-import { IconMic, IconPlay, IconSend } from '../components/Icons'
+import { AyahBar } from '../components/AyahBar'
+import { ReciterPanel } from '../components/ReciterPanel'
+import { IconMic, IconPeople, IconPlay, IconSend } from '../components/Icons'
 import { Photo } from '../components/Monogram'
 import { PlayerCard } from '../components/PlayerCard'
 import { Robot } from '../components/Robot'
@@ -66,6 +68,10 @@ export function ChatScreen({
   const lastSurah = useRef(0)
   const lastAyah = useRef(0)
   const lastReciter = useRef('')
+  const [panel, setPanel] = useState(false)
+  const [pickedReciter, setPickedReciter] = useState(
+    () => window.localStorage.getItem('rattel:lastReciter') ?? '',
+  )
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const cardEls = useRef(new Map<string, HTMLDivElement>())
@@ -108,21 +114,36 @@ export function ChatScreen({
     return () => window.clearTimeout(timer)
   }, [messages])
 
+  const notice = useCallback((text: string, variant: 'body' | 'mute' = 'mute') => {
+    setMessages((prev) => [
+      ...prev,
+      { id: nextId(), role: 'bot', at: new Date().toISOString(), kind: 'text', lines: [{ text, variant }] },
+    ])
+  }, [])
+
   const play = useCallback(
     (surahNumber: number, reciterQuery: string) => {
       const resolved = resolvePlay(surahNumber, reciterQuery, '', cachedReaders())
       if (!resolved) return
       lastReciter.current = resolved.reciter.name
+      if (resolved.missing) {
+        // Never start his first available surah in place of the one he asked for.
+        notice(
+          `${resolved.reciter.name} مالوش تسجيل لسورة ${C.surah(surahNumber)?.name ?? ''} عندنا، فمش هشغّل سورة تانية مكانها.`,
+          'body',
+        )
+        return
+      }
       player.playQueue(resolved.queue, resolved.start)
     },
-    [player],
+    [notice, player],
   )
 
   const playAyah = useCallback(
     (surahNumber: number, ayahNumber: number, reciterQuery: string) => {
       const list = cachedReaders()
       const pick =
-        (reciterQuery ? reciterByName(reciterQuery, list) : null) ??
+        (reciterQuery ? reciterByName(reciterQuery, list, surahNumber) : null) ??
         list.find((r) => hasSurah(r, surahNumber)) ??
         list[0]
       if (!pick) {
@@ -143,21 +164,12 @@ export function ChatScreen({
         player.playTrack(track)
         return
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId(),
-          role: 'bot',
-          at: new Date().toISOString(),
-          kind: 'text',
-          lines: [
-            {
-              text: `${chosen.name} مالوش تسجيل آية-بآية، فشغّلت السورة كاملة.`,
-              variant: 'mute',
-            },
-          ],
-        },
-      ])
+      const surahLabel = C.surah(surahNumber)?.name ?? ''
+      if (!hasSurah(chosen, surahNumber)) {
+        notice(`${chosen.name} مالوش تسجيل آية-بآية ولا تسجيل لسورة ${surahLabel}، فمش هشغّل حاجة.`, 'body')
+        return
+      }
+      notice(`${chosen.name} مالوش تسجيل آية-بآية، فشغّلت سورة ${surahLabel} كاملة.`)
       play(surahNumber, chosen.name)
     },
     [play, player],
@@ -283,7 +295,9 @@ export function ChatScreen({
     return () => observer.disconnect()
   }, [activeId, messages])
 
-  const showPinned = Boolean(player.current && activeId && !cardVisible)
+  // A track with no card in the thread (the one restored after a reload) still
+  // needs a bar, so the rule is: show it unless its own card is on screen.
+  const showPinned = Boolean(player.current && (!activeId || !cardVisible))
 
   const pinnedSub = useMemo(() => {
     const track = player.current
@@ -351,12 +365,10 @@ export function ChatScreen({
               سورة {surah.name} · الآية {arabic(m.ayah)}
               {reader ? ` · ${reader}` : ''}
             </div>
+            <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} />
             <div className="card__actions">
               <button type="button" className="chip" onClick={() => appendTafsir(m.surah, m.ayah)}>
                 تفسير
-              </button>
-              <button type="button" className="chip" onClick={() => playAyah(m.surah, m.ayah, reader)}>
-                تشغيل الآية
               </button>
               <button
                 type="button"
@@ -395,6 +407,13 @@ export function ChatScreen({
       case 'play': {
         const resolved = resolvePlay(m.surah, m.reciter, m.rewaya, readers)
         if (!resolved) return <div className="card__line">جارٍ تحميل القرّاء…</div>
+        if (resolved.missing) {
+          return (
+            <div className="card__line card__line--dim">
+              {resolved.reciter.name} مالوش تسجيل لسورة {C.surah(m.surah)?.name ?? ''} عندنا.
+            </div>
+          )
+        }
         const surah = C.surah(m.surah)
         const meta = surah
           ? ['سورة ' + surah.name, arabic(surah.ayahs) + ' آيات', surah.type].filter(Boolean).join(' · ')
@@ -593,47 +612,22 @@ export function ChatScreen({
           <div className="chat__title">المحادثة</div>
           <div className="chat__sub">عبدالله — اسأل عن آية أو تلاوة أو خطبة</div>
         </div>
+        <button type="button" className="chat__head-action" aria-label="القرّاء" onClick={() => setPanel(true)}>
+          <IconPeople size={17} />
+        </button>
       </header>
 
-      <AnimatePresence initial={false}>
-        {showPinned && player.current && (
-          <motion.div
-            className="pinned"
-            initial={reduced ? { opacity: 0 } : { y: -12, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={reduced ? { opacity: 0 } : { y: -12, opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
-            onClick={() => {
-              const el = activeId ? cardEls.current.get(activeId) : null
-              el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-            }}
-          >
-            <Photo src={player.current.image} name={player.current.subtitle} size={36} className="pinned__art" />
-            <div className="grow">
-              <div className="pinned__title ellipsis">{player.current.title}</div>
-              <div className="pinned__sub ellipsis">{pinnedSub}</div>
-            </div>
-            <button
-              type="button"
-              className="pinned__toggle"
-              aria-label={player.playing ? 'إيقاف مؤقت' : 'تشغيل'}
-              onClick={(e) => {
-                e.stopPropagation()
-                player.toggle()
-              }}
-            >
-              {player.playing ? (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                  <rect x="6.5" y="4.5" width="4" height="15" rx="1.6" />
-                  <rect x="13.5" y="4.5" width="4" height="15" rx="1.6" />
-                </svg>
-              ) : (
-                <IconPlay size={14} />
-              )}
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <ReciterPanel
+        open={panel}
+        picked={pickedReciter}
+        onClose={() => setPanel(false)}
+        onPick={(name) => {
+          // Only the next request changes: nothing playing is touched.
+          lastReciter.current = name
+          window.localStorage.setItem('rattel:lastReciter', name)
+          setPickedReciter(name)
+        }}
+      />
 
       <div className="screen__body scroll" ref={scrollRef}>
         <div className="thread">
@@ -697,6 +691,46 @@ export function ChatScreen({
           <span>{voice.error}</span>
         </div>
       ) : null}
+
+      <AnimatePresence initial={false}>
+        {showPinned && player.current && (
+          <motion.div
+            className="pinned"
+            initial={reduced ? { opacity: 0 } : { y: 14, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={reduced ? { opacity: 0 } : { y: 14, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            onClick={() => {
+              const el = activeId ? cardEls.current.get(activeId) : null
+              el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+            }}
+          >
+            <Photo src={player.current.image} name={player.current.subtitle} size={36} className="pinned__art" />
+            <div className="grow">
+              <div className="pinned__title ellipsis">{player.current.title}</div>
+              <div className="pinned__sub ellipsis">{pinnedSub}</div>
+            </div>
+            <button
+              type="button"
+              className="pinned__toggle"
+              aria-label={player.playing ? 'إيقاف مؤقت' : 'تشغيل'}
+              onClick={(e) => {
+                e.stopPropagation()
+                player.toggle()
+              }}
+            >
+              {player.playing ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <rect x="6.5" y="4.5" width="4" height="15" rx="1.6" />
+                  <rect x="13.5" y="4.5" width="4" height="15" rx="1.6" />
+                </svg>
+              ) : (
+                <IconPlay size={14} />
+              )}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="composer">
         <div className="composer__field">

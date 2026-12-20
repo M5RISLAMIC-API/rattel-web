@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import * as Api from '../lib/api'
 import { requestAudioFocus } from '../lib/mediaFocus'
+import { lastResume, resumeFor, saveResume } from '../lib/resume'
 import type { Track } from '../lib/types'
 
 /**
@@ -64,6 +65,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const metaRef = useRef(meta)
   metaRef.current = meta
   const attempts = useRef(0)
+  const savedAt = useRef(0)
+
+  // Coming back to the page keeps the last thing he was listening to, paused
+  // where it stopped, so one tap continues it.
+  useEffect(() => {
+    const last = lastResume()
+    if (!last || !last.track) return
+    setMeta((m) => ({ ...m, queue: [last.track], index: 0, current: last.track }))
+    setTime({ position: last.ms, duration: 0 })
+  }, [])
 
   const load = useCallback((track: Track, autoplay: boolean) => {
     const el = audioEl()
@@ -71,7 +82,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     requestAudioFocus()
     attempts.current = 0
     el.src = absolute(track.url)
-    setTime({ position: 0, duration: 0 })
+    // A card comes back where it stopped, at its own position.
+    const saved = resumeFor(track.url)
+    if (saved && saved.ms > 4000) {
+      const start = saved.ms
+      const once = () => {
+        el.removeEventListener('loadedmetadata', once)
+        // Streamed mp3s often report Infinity until they are seekable, so the
+        // duration is not a gate here: the browser clamps the seek itself.
+        try {
+          el.currentTime = start / 1000
+        } catch {
+          /* the stream refused the seek; it plays from the start */
+        }
+      }
+      el.addEventListener('loadedmetadata', once)
+      setTime({ position: start, duration: 0 })
+    } else {
+      setTime({ position: 0, duration: 0 })
+    }
     setMeta((m) => ({ ...m, preparing: true, failed: false, error: '', playing: false }))
     if (autoplay) {
       const started = el.play()
@@ -107,7 +136,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const { current } = metaRef.current
     if (!current) return
     if (el.paused) {
-      if (!el.src) load(current, true)
+      if (!el.src || !el.currentSrc) load(current, true)
       else void el.play().catch(() => undefined)
     } else {
       el.pause()
@@ -163,7 +192,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const onPause = () => setMeta((m) => ({ ...m, playing: false }))
     const onWaiting = () => setMeta((m) => ({ ...m, preparing: true }))
     const onCanPlay = () => setMeta((m) => ({ ...m, preparing: false }))
-    const onTime = () => setTime({ position: el.currentTime * 1000, duration: (el.duration || 0) * 1000 })
+    const onTime = () => {
+      const ms = el.currentTime * 1000
+      setTime({ position: ms, duration: (el.duration || 0) * 1000 })
+      const current = metaRef.current.current
+      if (current && ms > 0 && Date.now() - savedAt.current > 2000) {
+        savedAt.current = Date.now()
+        saveResume(current, ms)
+      }
+    }
     const onMeta = () => setTime({ position: el.currentTime * 1000, duration: (el.duration || 0) * 1000 })
     const onEnded = () => {
       const { index, queue } = metaRef.current
@@ -182,12 +219,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         void el.play().catch(() => undefined)
         return
       }
+      // A surah route that answers 404 means this reciter has no recording of it.
+      const surahRoute = current.url.startsWith('/audio/')
       setMeta((m) => ({
         ...m,
         failed: true,
         preparing: false,
         playing: false,
-        error: 'تعذّر تشغيل الملف، جرّب مرة أخرى',
+        error: surahRoute
+          ? 'مفيش تسجيل للسورة دي عند القارئ ده، أو الملف مش متاح دلوقتي'
+          : 'تعذّر تشغيل الملف، جرّب مرة أخرى',
       }))
     }
 

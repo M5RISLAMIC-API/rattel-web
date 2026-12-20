@@ -9,6 +9,7 @@ import { useVoiceInput } from '../lib/voice'
 import { usePlayer } from '../state/player'
 import { IconBook, IconGear, IconMic, IconPlay, IconRefresh, IconSearch, IconStar } from '../components/Icons'
 import { HScroll } from '../components/HScroll'
+import { AyahBar } from '../components/AyahBar'
 import { Photo } from '../components/Monogram'
 import { Robot } from '../components/Robot'
 
@@ -41,6 +42,9 @@ export function HomeScreen({
   const [sheikhs, setSheikhs] = useState<Sheikh[]>([])
   const [radios, setRadios] = useState<RadioStation[]>([])
   const [ayah, setAyah] = useState(() => C.randomAyah())
+  const [ayahReciter, setAyahReciter] = useState(
+    () => window.localStorage.getItem('rattel:lastReciter') || 'محمد صديق المنشاوي',
+  )
   const voice = useVoiceInput((text) => onAsk(text))
 
   const load = (force = false) => {
@@ -128,6 +132,15 @@ export function HomeScreen({
               <div className="hero__ref">
                 سورة {surahName} · الآية {arabic(ayah.number)}
               </div>
+            ) : null}
+            {ayah ? (
+              <AyahBar
+                surah={ayah.surah}
+                ayah={ayah.number}
+                reciterName={ayahReciter}
+                pickable
+                onPick={setAyahReciter}
+              />
             ) : null}
           </motion.div>
 
