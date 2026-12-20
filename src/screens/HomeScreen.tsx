@@ -5,7 +5,7 @@ import * as C from '../lib/corpus'
 import { ensureRadios, ensureReaders, ensureSheikhs, lastUpdateLabel, originLabel } from '../lib/library'
 import { thumbById, thumbByUrl } from '../lib/images'
 import type { RadioStation, Reciter, Sheikh } from '../lib/types'
-import { useVoiceInput } from '../lib/voice'
+import { VoiceSheet } from '../components/VoiceSheet'
 import { usePlayer } from '../state/player'
 import { IconBook, IconGear, IconMic, IconPlay, IconRefresh, IconSearch, IconStar } from '../components/Icons'
 import { HScroll } from '../components/HScroll'
@@ -45,7 +45,7 @@ export function HomeScreen({
   const [ayahReciter, setAyahReciter] = useState(
     () => window.localStorage.getItem('rattel:lastReciter') || 'محمد صديق المنشاوي',
   )
-  const voice = useVoiceInput((text) => onAsk(text))
+  const [voiceOpen, setVoiceOpen] = useState(false)
 
   const load = (force = false) => {
     void ensureReaders(force).then((list) => setReciters(list.slice(0, 12)))
@@ -94,14 +94,18 @@ export function HomeScreen({
             </button>
             <button
               type="button"
-              className={`searchbox__mic ${voice.listening ? 'is-live' : ''}`}
+              className={`searchbox__mic ${voiceOpen ? 'is-live' : ''}`}
               aria-label="بحث بالصوت"
-              onClick={voice.start}
+              onClick={() => setVoiceOpen(true)}
             >
               <IconMic size={17} />
             </button>
           </div>
-          {voice.error ? <div className="voice-note" style={{ padding: 0 }}>{voice.error}</div> : null}
+          <VoiceSheet
+            open={voiceOpen}
+            onClose={() => setVoiceOpen(false)}
+            onText={(text) => onAsk(text)}
+          />
 
           <motion.div
             className="hero"

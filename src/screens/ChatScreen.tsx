@@ -16,7 +16,7 @@ import { sameItem } from '../lib/itemIdentity'
 import { LANGUAGE_CHOICES, TAFSIR_CHOICES } from '../lib/tafsir'
 import type { AyahEditions } from './AyahPage'
 import type { AudioItem, Reciter, Track, VideoCard } from '../lib/types'
-import { useVoiceInput } from '../lib/voice'
+import { VoiceSheet } from '../components/VoiceSheet'
 import { usePlayer } from '../state/player'
 import { DownloadPill } from '../components/DownloadPill'
 import { AyahBar } from '../components/AyahBar'
@@ -292,20 +292,12 @@ export function ChatScreen({
     [applyAnswer, context, input, messages, thinking],
   )
 
-  const voice = useVoiceInput((text) => {
-    setInput(text)
-    void submit(text)
-  })
+  const [voiceOpen, setVoiceOpen] = useState(false)
 
   const startVoice = useCallback(() => {
     setRobot('listening')
-    voice.start()
-  }, [voice])
-
-  useEffect(() => {
-    if (voice.listening) setRobot('listening')
-    else setRobot((current) => (current === 'listening' ? 'idle' : current))
-  }, [voice.listening])
+    setVoiceOpen(true)
+  }, [])
 
   useEffect(() => {
     if (!pendingQuery) return
@@ -882,11 +874,17 @@ export function ChatScreen({
         </div>
       </div>
 
-      {voice.error ? (
-        <div className="voice-note">
-          <span>{voice.error}</span>
-        </div>
-      ) : null}
+      <VoiceSheet
+        open={voiceOpen}
+        onClose={() => {
+          setVoiceOpen(false)
+          setRobot('idle')
+        }}
+        onText={(text) => {
+          setInput(text)
+          void submit(text)
+        }}
+      />
 
       <AnimatePresence initial={false}>
         {showPinned && player.current && (
@@ -943,7 +941,7 @@ export function ChatScreen({
           />
           <button
             type="button"
-            className={`composer__mic ${voice.listening ? 'is-live' : ''}`}
+            className={`composer__mic ${voiceOpen ? 'is-live' : ''}`}
             aria-label="بحث بالصوت"
             onClick={startVoice}
           >

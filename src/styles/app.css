@@ -3058,3 +3058,144 @@ input {
   font-size: 11.5px;
   color: var(--text-mute);
 }
+
+/* ---------- the listening sheet (port of VoiceSheet.kt) ---------- */
+
+.voicesheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+}
+
+.voicesheet__scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.voicesheet__card {
+  position: relative;
+  width: min(90%, 420px);
+  padding: 18px 22px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--stroke);
+  border-radius: 26px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.voicesheet__micbox {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 132px;
+}
+
+.voicesheet__ring {
+  position: absolute;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  opacity: 0.35;
+}
+
+.voicesheet__ring.is-live {
+  animation: voicesheet-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes voicesheet-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.3;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.16;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voicesheet__ring.is-live {
+    animation: none;
+  }
+}
+
+.voicesheet__mic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--primary);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--primary) 40%, transparent);
+  transition: transform 0.16s var(--ease);
+}
+
+.voicesheet__mic:active {
+  transform: scale(0.95);
+}
+
+.voicesheet__live {
+  margin-top: 10px;
+  min-height: 54px;
+  max-height: 78px;
+  overflow: hidden;
+  font-size: 18px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.voicesheet__live.is-dim {
+  color: var(--text-dim);
+}
+
+.voicesheet__status {
+  margin-top: 6px;
+  min-height: 18px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--danger);
+}
+
+.voicesheet__actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.voicesheet__btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 12px 10px;
+  border-radius: 14px;
+  font-size: 15px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.voicesheet__btn--primary {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+
+.voicesheet__btn--dim {
+  color: var(--text-dim);
+  background: var(--card-alt);
+  border: 1px solid var(--stroke);
+}
