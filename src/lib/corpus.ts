@@ -84,12 +84,16 @@ export function loadCorpus(): Promise<void> {
       const arr = quran[key] ?? []
       map.set(
         number,
-        arr.map((o, i) => ({
-          surah: number,
-          number: o.verse || i + 1,
-          text: o.text,
-          norm: normalize(o.text),
-        })),
+        arr.map((o, i) => {
+          const norm = normalize(o.text)
+          return {
+            surah: number,
+            number: o.verse || i + 1,
+            text: o.text,
+            norm,
+            words: norm.split(' ').filter((w) => w.length >= 2),
+          }
+        }),
       )
     }
     bySurah = map
@@ -170,4 +174,98 @@ export function searchSurahs(query: string): Surah[] {
       s.english.toLowerCase().includes(lower) ||
       s.aliases.some((a) => normalize(a).includes(q)),
   )
+}
+
+
+/**
+ * One edit apart: a dropped, added or wrong letter. Skipping the common prefix and
+ * then comparing the tails is what makes «عفار» and «غفار» one substitution apart
+ * instead of two.
+ */
+function near(a: string, b: string): boolean {
+  if (a === b) return true
+  const short = a.length <= b.length ? a : b
+  const long = a.length <= b.length ? b : a
+  if (long.length - short.length > 1) return false
+  let i = 0
+  while (i < short.length && short[i] === long[i]) i++
+  if (short.length === long.length) return short.slice(i + 1) === long.slice(i + 1)
+  return short.slice(i) === long.slice(i + 1)
+}
+
+const PREFIXES = ['و', 'ف', 'ب', 'ل', 'ك']
+
+/** The word without its article or an attached و/ف/ب/ل/ك, for comparison only. */
+function bare(word: string): string {
+  let w = word
+  if (w.length > 3 && PREFIXES.includes(w[0])) w = w.slice(1)
+  return w.replace(/^ال/, '')
+}
+
+/** One word of the request against one word of the verse. */
+function wordMatches(wanted: string, found: string): boolean {
+  if (wanted === found) return true
+  if (wanted.length >= 4 && found.startsWith(wanted)) return true
+  if (wanted.length >= 4 && wanted.startsWith(found) && wanted.length - found.length <= 2) return true
+  // The skeleton is the word without its long vowels: «صالح» and «صلحا» are the same
+  // word written two ways, and he will type either.
+  const skel = (w: string) => w.replace(/[اوياء]/g, '')
+  if (skel(wanted).length >= 2 && skel(wanted) === skel(found)) return true
+  return near(wanted, found)
+}
+
+/**
+ * The verses closest to what he typed, for when it is not an exact quote.
+ * «العفار لمن تاب» is طه ٨٢ «لغفار لمن تاب»: one wrong letter in one word.
+ *
+ * The request has to land on one stretch of the verse, in order, with at most a
+ * couple of skipped words — not scattered across it. Without that, the longest
+ * verses collect matches from everywhere and win by size, which is how a request
+ * for طه ٨٢ once came back as البقرة ٢٨٢.
+ */
+export function searchNear(query: string, limit = 3): { entry: AyahEntry; coverage: number }[] {
+  const wanted = normalize(query)
+    .split(' ')
+    .filter(Boolean)
+    .map(bare)
+    .filter((w) => w.length >= 3)
+  if (wanted.length < 3) return []
+
+  const scored: { entry: AyahEntry; coverage: number }[] = []
+  for (const list of bySurah.values()) {
+    for (const entry of list) {
+      const hay = entry.words.map(bare)
+      if (hay.length < wanted.length - 2) continue
+      let best = 0
+      for (let start = 0; start < hay.length; start++) {
+        let i = 0
+        let j = start
+        let hits = 0
+        let skips = 0
+        while (i < wanted.length && j < hay.length) {
+          if (wordMatches(wanted[i], hay[j])) {
+            hits++
+            i++
+            j++
+            continue
+          }
+          if (j + 1 < hay.length && wordMatches(wanted[i], hay[j + 1])) {
+            j++
+            skips++
+            continue
+          }
+          i++
+          skips++
+          if (skips > 3) break
+        }
+        const coverage = hits / wanted.length
+        if (coverage > best) best = coverage
+        if (best === 1) break
+      }
+      if (best >= 0.7) scored.push({ entry, coverage: best })
+    }
+  }
+  return scored
+    .sort((a, b) => b.coverage - a.coverage || a.entry.text.length - b.entry.text.length)
+    .slice(0, limit)
 }

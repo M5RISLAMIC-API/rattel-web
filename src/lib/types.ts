@@ -39,4 +39,11 @@ export type Channel = { id: number; name: string; cover: string }
 
 export type VideoCard = { title: string; url: string; thumb: string; channel: string; tag: string }
 
-export type AyahEntry = { surah: number; number: number; text: string; norm: string }
+export type AyahEntry = {
+  surah: number
+  number: number
+  text: string
+  norm: string
+  /** The normalised words, kept so a near-miss search does not re-split them. */
+  words: string[]
+}

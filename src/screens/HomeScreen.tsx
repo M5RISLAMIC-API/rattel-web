@@ -259,7 +259,7 @@ export function HomeScreen({
             ))}
           </HScroll>
 
-          <div className="mute" style={{ fontSize: 11, textAlign: 'center', marginTop: 4 }}>
+          <div className="mute" style={{ fontSize: 11, marginTop: 4 }}>
             آخر تحديث: {lastUpdateLabel() || '—'} · الخادم: {originLabel()}
           </div>
         </div>

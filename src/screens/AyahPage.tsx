@@ -22,6 +22,13 @@ import { IconBack, IconPlay } from '../components/Icons'
 
 type Picker = 'tafsir' | 'translation' | null
 
+/**
+ * The editions a request named, handed in when the page is opened. A named edition is
+ * what he asked for, so it is shown as-is; it is not written back as his saved choice,
+ * because one request is not a preference.
+ */
+export type AyahEditions = { tafsir?: string | null; translation?: string | null }
+
 function lastReciterName(): string {
   try {
     return window.localStorage.getItem('rattel:lastReciter') ?? ''
@@ -34,10 +41,12 @@ function lastReciterName(): string {
 export function AyahPage({
   surahNumber,
   ayahNumber,
+  editions,
   onClose,
 }: {
   surahNumber: number
   ayahNumber: number
+  editions?: AyahEditions
   onClose: () => void
 }) {
   const player = usePlayer()
@@ -47,8 +56,12 @@ export function AyahPage({
     [surahNumber, ayahNumber],
   )
 
-  const [tafsirId, setTafsirId] = useState(() => storedTafsir() || DEFAULT_TAFSIR)
-  const [translationId, setTranslationId] = useState(() => storedTranslation() || DEFAULT_TRANSLATION)
+  const [tafsirId, setTafsirId] = useState(
+    () => editions?.tafsir || storedTafsir() || DEFAULT_TAFSIR,
+  )
+  const [translationId, setTranslationId] = useState(
+    () => editions?.translation || storedTranslation() || DEFAULT_TRANSLATION,
+  )
   const [tafsirText, setTafsirText] = useState('')
   const [translationText, setTranslationText] = useState('')
   const [tafsirState, setTafsirState] = useState<'loading' | 'done' | 'error'>('loading')

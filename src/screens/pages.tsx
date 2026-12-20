@@ -14,6 +14,7 @@ import { usePlayer } from '../state/player'
 import type { AudioEntry } from './AudioScreen'
 import { IconBack, IconChevronLeft, IconPlay } from '../components/Icons'
 import { Photo } from '../components/Monogram'
+import { VideoRow } from '../components/VideoRow'
 
 function PageHead({ title, sub, onClose }: { title: string; sub?: string; onClose: () => void }) {
   return (
@@ -345,24 +346,14 @@ export function SheikhPage({
               <div className="list-row__meta">{loading ? 'جارٍ التحميل…' : `${arabic(cards.length)} مقطع`}</div>
             </div>
           </div>
-          <div className="video-grid">
+          <div className="video-list">
             {cards.map((card, i) => (
-              <button
+              <VideoRow
                 key={card.url + i}
-                type="button"
-                className="video-card"
-                onClick={() => onOpenVideo(card)}
-              >
-                <span className="video-card__thumb">
-                  {card.thumb ? (
-                    <img src={card.thumb} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : null}
-                  <span className="video-card__badge">
-                    <IconPlay size={11} />
-                  </span>
-                </span>
-                <span className="video-card__title">{card.title}</span>
-              </button>
+                title={card.title}
+                thumb={card.thumb}
+                onOpen={() => onOpenVideo(card)}
+              />
             ))}
           </div>
           {!loading && !cards.length ? <div className="empty">لا توجد مقاطع في هذه القناة</div> : null}

@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { clock } from '../lib/arabic'
+import { sameItem } from '../lib/itemIdentity'
 import type { Track } from '../lib/types'
 import { usePlayer, usePlayerTime } from '../state/player'
 import { DownloadPill } from './DownloadPill'
@@ -41,7 +42,9 @@ export function PlayerCard({
   const time = usePlayerTime()
   const reduced = useReducedMotion()
   const track = queue[startAt]
-  const isCurrent = Boolean(track && player.current && player.current.url === track.url)
+  // Same recording, whatever origin each side carries: a card holds the API path while
+  // the player may hold the absolute URL it resolved.
+  const isCurrent = Boolean(track && sameItem(player.current?.url ?? '', track.url))
   const playing = isCurrent && player.playing
   const position = isCurrent ? time.position : 0
   const duration = isCurrent ? time.duration : 0

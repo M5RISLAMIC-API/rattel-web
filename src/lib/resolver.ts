@@ -52,8 +52,21 @@ export function reciterByName(query: string, readers: Reciter[], preferSurah?: n
         tokenScore = Math.max(tokenScore, 2 + Math.floor(token.length / 10))
       }
     }
+    // Spacing is not meaning: he writes «عبد الباسط» and the listing says
+    // «عبدالباسط عبدالصمد». Compare with the spaces taken out as well, the way
+    // Resolver.reciterByName does in the app.
+    const nameFlat = name.replace(/\s+/g, '')
+    const englishFlat = english.replace(/\s+/g, '')
+    const qFlat = q.replace(/\s+/g, '')
+    if (
+      tokenScore === 0 &&
+      qFlat.length >= 4 &&
+      (nameFlat.includes(qFlat) || englishFlat.includes(qFlat))
+    ) {
+      tokenScore = 5
+    }
     const score =
-      name === q || english === q
+      name === q || english === q || nameFlat === qFlat || englishFlat === qFlat
         ? 9
         : name.length > 3 && q.includes(name)
           ? 8
@@ -98,9 +111,13 @@ export function surahIn(text: string): Surah | null {
   let bestLength = 0
   for (const s of C.surahsList()) {
     const name = C.normalize(s.name)
+    const flat = normalized.replace(/\s+/g, '')
     if (name.length >= 3) {
       const stem = name.replace(/^ال/, '')
-      const hit = normalized.includes(name) || (stem.length >= 3 && normalized.includes(stem))
+      const hit =
+        normalized.includes(name) ||
+        (stem.length >= 3 && normalized.includes(stem)) ||
+        (name.replace(/\s+/g, '').length >= 3 && flat.includes(name.replace(/\s+/g, '')))
       if (hit && stem.length > bestLength) {
         best = s
         bestLength = stem.length
@@ -121,12 +138,44 @@ export function surahIn(text: string): Surah | null {
   return null
 }
 
+/**
+ * The ayah a phrase points at inside a named surah: «الآية الأخيرة», «أول آية»,
+ * «آية ٤٥». 0 when the phrase says nothing about an ayah, -1 when it says «آية» but
+ * gives no number — the caller says it did not understand rather than guessing.
+ * Port of ChatFragment.ayahPhrase().
+ */
+export function ayahPhrase(text: string, surahNumber: number): number {
+  const n = C.normalize(text)
+  const last = ['الاخيره', 'الاخير', 'اخر ايه', 'اخرها', 'اخر الايه']
+  const first = ['الاولي', 'الاول', 'اول ايه', 'اولها']
+  if (last.some((w) => n.includes(w))) {
+    const list = C.ayahs(surahNumber)
+    return list.length ? list[list.length - 1].number : 0
+  }
+  if (first.some((w) => n.includes(w))) return 1
+  const words = n.split(' ')
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] !== 'ايه' && words[i] !== 'الايه') continue
+    const next = words[i + 1]
+    if (!next) continue
+    const digits = next.replace(/[٠-٩]/g, (d) => String(d.codePointAt(0)! - 0x0660)).replace(/[^0-9]/g, '')
+    if (digits) {
+      const value = Number(digits)
+      return Number.isFinite(value) ? value : -1
+    }
+  }
+  if (n.includes('ايه') || n.includes('الايه')) return -1
+  return 0
+}
+
 export function surahByName(query: string): Surah | null {
   const q = C.normalize(query).trim()
   if (!q) return null
   const list = C.surahsList()
+  const qFlat = q.replace(/\s+/g, '')
   return (
     list.find((s) => C.normalize(s.name) === q) ??
+    list.find((s) => C.normalize(s.name).replace(/\s+/g, '') === qFlat) ??
     list.find((s) => C.normalize(s.name).startsWith(q)) ??
     surahForms().find((e) => e.forms.some((f) => f === q))?.surah ??
     C.searchSurahs(query)[0] ??

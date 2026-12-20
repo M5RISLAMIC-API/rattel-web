@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as Api from '../lib/api'
+import { itemKey } from '../lib/itemIdentity'
 import { requestAudioFocus } from '../lib/mediaFocus'
 import { lastResume, resumeFor, saveResume } from '../lib/resume'
 import type { Track } from '../lib/types'
@@ -192,16 +193,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const onPause = () => setMeta((m) => ({ ...m, playing: false }))
     const onWaiting = () => setMeta((m) => ({ ...m, preparing: true }))
     const onCanPlay = () => setMeta((m) => ({ ...m, preparing: false }))
+    // A streamed mp3 reports Infinity (or NaN) until it is seekable. Treating that as a
+    // duration makes the bar's fraction zero for the whole track, so it never fills.
+    const known = (value: number) => (Number.isFinite(value) && value > 0 ? value * 1000 : 0)
     const onTime = () => {
       const ms = el.currentTime * 1000
-      setTime({ position: ms, duration: (el.duration || 0) * 1000 })
+      setTime({ position: ms, duration: known(el.duration) })
       const current = metaRef.current.current
       if (current && ms > 0 && Date.now() - savedAt.current > 2000) {
         savedAt.current = Date.now()
         saveResume(current, ms)
       }
     }
-    const onMeta = () => setTime({ position: el.currentTime * 1000, duration: (el.duration || 0) * 1000 })
+    const onMeta = () => setTime({ position: el.currentTime * 1000, duration: known(el.duration) })
     const onEnded = () => {
       const { index, queue } = metaRef.current
       if (index + 1 < queue.length) goTo(index + 1)
@@ -214,7 +218,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (Api.isApiUrl(current.url) && attempts.current < Api.ORIGINS.length) {
         attempts.current += 1
         const nextOrigin = Api.nextOrigin()
-        el.src = nextOrigin + current.url
+        // The path, not the whole url: an item can already be absolute on another origin.
+        el.src = nextOrigin + itemKey(current.url)
         setMeta((m) => ({ ...m, preparing: true, failed: false, error: 'الملف رفض التشغيل — أحاول سيرفرًا آخر' }))
         void el.play().catch(() => undefined)
         return

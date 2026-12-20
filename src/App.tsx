@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import type { Reciter, Sheikh } from './lib/types'
 import { usePlayer } from './state/player'
 import { ChatScreen } from './screens/ChatScreen'
+import { HomeAlt } from './screens/HomeAlt'
 import { HomeScreen } from './screens/HomeScreen'
 import { QuranScreen } from './screens/QuranScreen'
 import { VideosScreen } from './screens/VideosScreen'
@@ -10,6 +11,7 @@ import { AudioScreen } from './screens/AudioScreen'
 import type { AudioEntry } from './screens/AudioScreen'
 import { ReciterPage, SectionPage, SheikhPage, SurahPage } from './screens/pages'
 import { AyahPage } from './screens/AyahPage'
+import type { AyahEditions } from './screens/AyahPage'
 import { FullPlayer } from './components/FullPlayer'
 import { MiniPlayer } from './components/MiniPlayer'
 import { DiagnosticsSheet, SettingsSheet, VideoSheet } from './components/Sheets'
@@ -24,7 +26,13 @@ type Overlay =
   | { type: 'video'; video: { title: string; url: string; thumb?: string } }
   | { type: 'diagnostics' }
   | { type: 'settings' }
-  | { type: 'ayah'; surah: number; ayah: number }
+  | { type: 'ayah'; surah: number; ayah: number; editions?: AyahEditions }
+
+/**
+ * The alternative home direction is opt-in: `?home=alt` shows it so it can be judged
+ * on a real screen before anything site-wide changes.
+ */
+const ALT_HOME = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('home') === 'alt'
 
 export function App() {
   const player = usePlayer()
@@ -51,7 +59,7 @@ export function App() {
         <ChatScreen
           onOpenVideo={openVideo}
           onOpenFullPlayer={() => setPlayerOpen(true)}
-          onOpenAyah={(surah, ayah) => push({ type: 'ayah', surah, ayah })}
+          onOpenAyah={(surah, ayah, editions) => push({ type: 'ayah', surah, ayah, editions })}
           pendingQuery={pendingQuery}
           onPendingHandled={() => setPendingQuery('')}
         />
@@ -65,7 +73,16 @@ export function App() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
         >
-          {tab === 'home' && (
+          {tab === 'home' && ALT_HOME && (
+            <HomeAlt
+              onOpenChat={() => setTab('chat')}
+              onOpenSurah={(surah, ayah) => push({ type: 'surah', surah, ayah })}
+              onOpenReciter={(reciter) => push({ type: 'reciter', reciter })}
+              onOpenAudio={() => setTab('audio')}
+              onOpenSettings={() => push({ type: 'settings' })}
+            />
+          )}
+          {tab === 'home' && !ALT_HOME && (
             <HomeScreen
               onSearch={() => setTab('chat')}
               onOpenSurah={(surah, ayah) => push({ type: 'surah', surah, ayah })}
@@ -128,7 +145,15 @@ export function App() {
             return <SettingsSheet key={key} onClose={pop} />
           }
           if (overlay.type === 'ayah') {
-            return <AyahPage key={key} surahNumber={overlay.surah} ayahNumber={overlay.ayah} onClose={pop} />
+            return (
+              <AyahPage
+                key={key}
+                surahNumber={overlay.surah}
+                ayahNumber={overlay.ayah}
+                editions={overlay.editions}
+                onClose={pop}
+              />
+            )
           }
           return <DiagnosticsSheet key={key} onClose={pop} />
         })}

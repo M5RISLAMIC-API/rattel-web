@@ -5,6 +5,7 @@ import { VERIFIED_KEYS, ayahFile } from '../lib/audioSources'
 import * as Api from '../lib/api'
 import * as C from '../lib/corpus'
 import { thumbById } from '../lib/images'
+import { sameItem } from '../lib/itemIdentity'
 import { cachedReaders } from '../lib/library'
 import { playSurahWith } from '../lib/play'
 import { firstTilawa, hasSurah, reciterByName } from '../lib/resolver'
@@ -50,7 +51,7 @@ export function AyahBar({
 
   const single = ayahFile(chosen.id, surah, ayah)
   const url = single ?? Api.audioPath(chosen.id, surah)
-  const isCurrent = player.current?.url === url
+  const isCurrent = sameItem(player.current?.url ?? '', url)
   const playing = isCurrent && player.playing
   const position = isCurrent ? time.position : 0
   const duration = isCurrent ? time.duration : 0

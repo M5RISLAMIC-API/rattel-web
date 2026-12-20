@@ -55,7 +55,13 @@ export const Fuzzy = {
   score(query: string, form: string): number {
     if (!query || !form) return 0
     if (query === form) return 1
-    if (query.replace(/ /g, '') === form) return 0.97
+    // Spacing is not meaning. The listing says «عبدالباسط عبدالصمد» and he writes
+    // «عبد الباسط عبد الصمد»; the same name with the spaces taken out is the same name.
+    const qFlat = query.replace(/\s+/g, '')
+    const fFlat = form.replace(/\s+/g, '')
+    if (qFlat === fFlat) return 0.97
+    if (qFlat.length >= 4 && (fFlat.startsWith(qFlat) || fFlat.includes(qFlat))) return 0.9
+    if (fFlat.length >= 4 && qFlat.includes(fFlat)) return 0.86
     if (query.length >= 3 && form.startsWith(query)) return 0.9
     if (form.length >= 3 && query.startsWith(form)) return 0.88
     if (query.length >= 3 && form.includes(query)) return 0.84
@@ -75,6 +81,8 @@ const TAFSIR_NAMES: [string[], string][] = [
   [['ابن كثير', 'كثير', 'katheer'], 'ar.katheer'],
   [['الجلالين', 'جلالين', 'jalalayn'], 'ar.jalalayn'],
   [['القرطبي', 'قرطبي', 'qurtubi'], 'ar.qurtubi'],
+  [['السعدي', 'سعدي', 'saadi'], 'ar.saadi'],
+  [['الطبري', 'طبري', 'tabari'], 'ar.tabari'],
 ]
 
 const TRANSLATION_NAMES: [string[], string][] = [
@@ -238,6 +246,8 @@ export function parseIntent(raw: string, readers: Reciter[]): Parsed {
   let ayahNumber = 0
   let surahScore = 0
   let surahSpan: [number, number] | null = null
+  // «سورة» in the phrase keeps a number from being read as an ayah number.
+  const padded = ' ' + phr + ' '
 
   for (const [aliases, target] of AYAH_NAMES) {
     if (aliases.some((a) => phr.includes(phrase(a)))) {
@@ -261,6 +271,21 @@ export function parseIntent(raw: string, readers: Reciter[]): Parsed {
     if (index >= 0) surahSpan = [index, 1]
   }
 
+  // «تفسير الآية ٢٥٥» names an ayah but no surah: the number is kept so the answer can
+  // ask which surah instead of dropping it. «سورة 18» is not this case.
+  if (
+    !surahNumber &&
+    !ayahNumber &&
+    (padded.includes(phrase('ايه')) || padded.includes(phrase('الايه')) || padded.includes('آية')) &&
+    !padded.includes(phrase('سوره'))
+  ) {
+    const digits = /\d{1,3}/.exec(latinDigits(raw))
+    if (digits) {
+      const value = Number(digits[0])
+      if (value >= 1 && value <= 286) ayahNumber = value
+    }
+  }
+
   if (surahNumber > 0 && ayahNumber === 0) {
     const digits = /\d{1,3}/.exec(latinDigits(raw))
     if (digits) {
@@ -274,12 +299,23 @@ export function parseIntent(raw: string, readers: Reciter[]): Parsed {
   const reciterScore = reciterHit?.score ?? 0
 
   // Whole words only: «الدوسري» must not match the play verb «دوس».
-  const padded = ' ' + phr + ' '
   const hasWord = (v: string) => padded.includes(' ' + phrase(v) + ' ')
   const play = PLAY_VERBS.some(hasWord)
   const radio = RADIO_WORDS.some(hasWord)
-  const wantsTafsir = phr.includes(phrase('تفسير')) || tafsir !== null
-  const wantsTranslation = phr.includes(phrase('ترجم')) || translation !== null
+  const wantsTafsir =
+    phr.includes(phrase('تفسير')) ||
+    tafsir !== null ||
+    phr.includes('tafsir') ||
+    phr.includes('explain the verse') ||
+    phr.includes('فسر') ||
+    phr.includes('اشرح')
+  const wantsTranslation =
+    phr.includes(phrase('ترجم')) ||
+    translation !== null ||
+    phr.includes(phrase('معني')) ||
+    phr.includes('translate') ||
+    phr.includes('translation') ||
+    phr.includes('meaning')
 
   let tab = TAB_AYAT
   if (DUA_WORDS.some((w) => phr.includes(phrase(w)))) tab = TAB_DUAS

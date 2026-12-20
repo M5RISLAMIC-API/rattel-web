@@ -9,10 +9,12 @@ export type Edition = { id: string; label: string; rtl: boolean }
 
 export const TAFSIRS: Edition[] = [
   { id: 'ar.muyassar', label: 'التفسير الميسر', rtl: true },
-  { id: 'ar.baghawi', label: 'تفسير البغوي', rtl: true },
   { id: 'ar.katheer', label: 'تفسير ابن كثير', rtl: true },
-  { id: 'ar.jalalayn', label: 'تفسير الجلالين', rtl: true },
+  { id: 'ar.saadi', label: 'تفسير السعدي', rtl: true },
+  { id: 'ar.tabari', label: 'تفسير الطبري', rtl: true },
   { id: 'ar.qurtubi', label: 'تفسير القرطبي', rtl: true },
+  { id: 'ar.baghawi', label: 'تفسير البغوي', rtl: true },
+  { id: 'ar.jalalayn', label: 'تفسير الجلالين', rtl: true },
 ]
 
 export const TRANSLATIONS: Edition[] = [
@@ -28,6 +30,31 @@ export const TRANSLATIONS: Edition[] = [
 
 export const DEFAULT_TAFSIR = 'ar.muyassar'
 export const DEFAULT_TRANSLATION = 'en.sahih'
+
+/**
+ * The choices an unspecified request is asked with. The app names four languages and
+ * offers Arabic as tafsir, because the app has no Arabic *translation* of its own: an
+ * Arabic reader is reading the tafsir. The parser still recognises the other editions
+ * (Spanish, Urdu, Bengali, Pickthall) when they are named outright.
+ */
+export type Choice = { label: string; id: string }
+
+export const LANGUAGE_CHOICES: Choice[] = [
+  { label: 'إنجليزي', id: 'en.sahih' },
+  { label: 'فرنسي', id: 'fr.hamidullah' },
+  { label: 'تركي', id: 'tr.diyanet' },
+  { label: 'إندونيسي', id: 'id.indonesian' },
+]
+
+export const TAFSIR_CHOICES: Choice[] = [
+  { label: 'الميسر', id: 'ar.muyassar' },
+  { label: 'ابن كثير', id: 'ar.katheer' },
+  { label: 'السعدي', id: 'ar.saadi' },
+  { label: 'الطبري', id: 'ar.tabari' },
+  { label: 'القرطبي', id: 'ar.qurtubi' },
+  { label: 'البغوي', id: 'ar.baghawi' },
+  { label: 'الجلالين', id: 'ar.jalalayn' },
+]
 
 const BASE = 'https://api.alquran.cloud/v1/ayah/'
 const cache = new Map<string, string>()

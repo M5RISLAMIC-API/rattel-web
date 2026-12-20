@@ -28,7 +28,13 @@
   font-weight: 700;
   font-display: swap;
 }
-/* The app's own Quran face, with the missing Quranic marks merged and anchored. */
+/*
+ * The app's own Quran face, v10, with the missing Quranic marks merged and anchored.
+ * v10 keeps the Arabic exactly as it was and replaces the Latin with the round
+ * hand-drawn set drawn to a 500-unit cap, with the composed accents French, Spanish
+ * and Turkish need (é ç ğ ı ş ñ ü ö), so a translation or a Latin name inside an
+ * Arabic card no longer falls through to the system font.
+ */
 @font-face {
   font-family: 'Panorama Naskh';
   src: url('../fonts/panorama-naskh-quran.otf') format('opentype');

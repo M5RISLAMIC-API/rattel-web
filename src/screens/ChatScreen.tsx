@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { arabic, stamp } from '../lib/arabic'
-import { answerFor, resolvePlay } from '../lib/answers'
-import type { AnswerContext } from '../lib/answers'
+import { COMMON_SURAHS, answerFor, answerForAyah, resolvePlay } from '../lib/answers'
+import type { Answer, AnswerContext, EditionAsk } from '../lib/answers'
 import * as C from '../lib/corpus'
 import { ayahFile } from '../lib/audioSources'
 import { nextId } from '../lib/messages'
-import { readJson, writeJson } from '../lib/storage'
+import { loadThread, saveThread } from '../lib/chatStore'
+import { read } from '../lib/storage'
 import type { Message } from '../lib/messages'
 import { firstTilawa, hasSurah, reciterByName } from '../lib/resolver'
 import { ensureReaders, ensureSheikhs, cachedReaders, cachedSheikhs } from '../lib/library'
 import { thumbById, thumbByUrl } from '../lib/images'
+import { sameItem } from '../lib/itemIdentity'
+import { LANGUAGE_CHOICES, TAFSIR_CHOICES } from '../lib/tafsir'
+import type { AyahEditions } from './AyahPage'
 import type { AudioItem, Reciter, Track, VideoCard } from '../lib/types'
 import { useVoiceInput } from '../lib/voice'
 import { usePlayer } from '../state/player'
@@ -23,12 +27,15 @@ import { PlayerCard } from '../components/PlayerCard'
 import { Robot } from '../components/Robot'
 import type { RobotState } from '../components/Robot'
 
-const CHAT_KEY = 'rattel:chat:v1'
-
 /** The conversation survives a reload; the last 60 turns are kept. */
 function loadChat(): Message[] {
-  const saved = readJson<Message[]>(CHAT_KEY, [])
-  return Array.isArray(saved) ? saved.filter((m) => m && (m.role === 'user' || m.role === 'bot')) : []
+  return loadThread(read, (key, value) => {
+    try {
+      window.localStorage.setItem(key, value)
+    } catch {
+      /* a blocked store keeps the thread in memory */
+    }
+  })
 }
 
 const GREETING: Message = {
@@ -49,13 +56,14 @@ export function ChatScreen({
 }: {
   onOpenVideo: (video: { title: string; url: string; thumb?: string }) => void
   onOpenFullPlayer: () => void
-  onOpenAyah: (surah: number, ayah: number) => void
+  onOpenAyah: (surah: number, ayah: number, editions?: AyahEditions) => void
   pendingQuery: string
   onPendingHandled: () => void
 }) {
   const player = usePlayer()
   const reduced = useReducedMotion()
 
+  const threadLoaded = useRef(false)
   const [messages, setMessages] = useState<Message[]>(() => {
     const saved = loadChat()
     return saved.length ? saved : [GREETING]
@@ -99,6 +107,37 @@ export function ChatScreen({
     }
   }, [])
 
+  /**
+   * Every answer — typed, or a chip on a card — lands through here, so the thread, the
+   * remembered verse, the player and the page a named edition opens all stay in step.
+   */
+  const applyAnswer = useCallback(
+    (answer: Answer) => {
+      setMessages((prev) => [...prev, ...answer.messages])
+      setRobot((answer.robot as RobotState) ?? 'idle')
+      if (answer.remember?.surah) lastSurah.current = answer.remember.surah
+      if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
+      if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
+      if (answer.play && answer.play.queue.length) player.playQueue(answer.play.queue, answer.play.start)
+      if (answer.open) {
+        onOpenAyah(answer.open.surah, answer.open.ayah, {
+          tafsir: answer.open.tafsir,
+          translation: answer.open.translation,
+        })
+      }
+      if (answer.robot === 'notfound' || answer.robot === 'happy') {
+        window.setTimeout(() => setRobot('idle'), 2200)
+      }
+    },
+    [onOpenAyah, player],
+  )
+
+  /** A chip on an asking card: the ayah is already settled, so it is answered here. */
+  const finishAyah = useCallback(
+    (surah: number, ayah: number, ask: EditionAsk) => applyAnswer(answerForAyah(ask, surah, ayah)),
+    [applyAnswer],
+  )
+
   const scrollToEnd = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
@@ -109,8 +148,20 @@ export function ChatScreen({
     scrollToEnd()
   }, [messages, thinking, scrollToEnd])
 
+  // The thread is only written back once it has been read: a save before the load
+  // would overwrite his conversation with the greeting.
   useEffect(() => {
-    const timer = window.setTimeout(() => writeJson(CHAT_KEY, messages.slice(-60)), 400)
+    if (!threadLoaded.current) {
+      threadLoaded.current = true
+      return
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        saveThread(messages, (key, value) => window.localStorage.setItem(key, value))
+      } catch {
+        /* a full or blocked store keeps the thread in memory for this visit */
+      }
+    }, 400)
     return () => window.clearTimeout(timer)
   }, [messages])
 
@@ -204,10 +255,24 @@ export function ChatScreen({
       if (!cachedReaders().length) await ensureReaders().catch(() => [])
       setReaders(cachedReaders())
 
+      // An ayah number with no surah leaves the last card asking which one; his next
+      // short reply completes that request instead of starting a new one.
+      const last = messages[messages.length - 1]
+      const pending =
+        last && last.role === 'bot' && last.kind === 'ask-surah'
+          ? {
+              ayah: last.ayah,
+              tafsir: last.tafsir,
+              translation: last.translation,
+              wantsTafsir: last.wantsTafsir,
+              wantsTranslation: last.wantsTranslation,
+            }
+          : null
+
       await new Promise((resolve) => window.setTimeout(resolve, 120))
-      let answer
+      let answer: Answer
       try {
-        answer = await answerFor(text, context())
+        answer = await answerFor(text, { ...context(), pending })
       } catch {
         answer = {
           messages: [
@@ -221,22 +286,10 @@ export function ChatScreen({
           ],
         }
       }
-      setMessages((prev) => [...prev, ...answer.messages])
       setThinking(false)
-      setRobot((answer.robot as RobotState) ?? 'idle')
-
-      if (answer.remember?.surah) lastSurah.current = answer.remember.surah
-      if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
-      if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
-
-      if (answer.play && answer.play.queue.length) {
-        player.playQueue(answer.play.queue, answer.play.start)
-      }
-      if (answer.robot === 'notfound' || answer.robot === 'happy') {
-        window.setTimeout(() => setRobot('idle'), 2200)
-      }
+      applyAnswer(answer)
     },
-    [context, input, player, thinking],
+    [applyAnswer, context, input, messages, thinking],
   )
 
   const voice = useVoiceInput((text) => {
@@ -272,9 +325,9 @@ export function ChatScreen({
       if (m.role !== 'bot') return false
       if (m.kind === 'play') {
         const resolved = resolvePlay(m.surah, m.reciter, m.rewaya, list)
-        return resolved?.queue[resolved.start]?.url === player.current?.url
+        return sameItem(resolved?.queue[resolved.start]?.url ?? '', player.current?.url ?? '')
       }
-      if (m.kind === 'item') return m.url === player.current?.url
+      if (m.kind === 'item') return sameItem(m.url, player.current?.url ?? '')
       return false
     })
     setActiveId(match ? match.id : null)
@@ -394,13 +447,105 @@ export function ChatScreen({
             </div>
             <div className="card__line card__line--dim">الميسّر — يفتح في صفحة الآية</div>
             <div className="card__actions">
-              <button type="button" className="chip" onClick={() => onOpenAyah(m.surah, m.ayah)}>
+              <button
+                type="button"
+                className="chip"
+                onClick={() => onOpenAyah(m.surah, m.ayah, { tafsir: 'ar.muyassar', translation: null })}
+              >
                 افتح التفسير
               </button>
-              <button type="button" className="chip" onClick={() => onOpenAyah(m.surah, m.ayah)}>
+              <button
+                type="button"
+                className="chip"
+                onClick={() => onOpenAyah(m.surah, m.ayah, { tafsir: null, translation: 'en.sahih' })}
+              >
                 ترجمة
               </button>
             </div>
+          </>
+        )
+      }
+      case 'ask-translation': {
+        const surah = C.surah(m.surah)
+        return (
+          <>
+            <div className="card__line">
+              ترجمة الآية {arabic(m.ayah)} من سورة {surah?.name ?? ''} بأي لغة؟
+            </div>
+            <div className="card__actions">
+              {LANGUAGE_CHOICES.map((choice) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className="chip"
+                  onClick={() => onOpenAyah(m.surah, m.ayah, { translation: choice.id })}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            <div className="card__actions">
+              <button
+                type="button"
+                className="chip chip--gold"
+                onClick={() => onOpenAyah(m.surah, m.ayah, { tafsir: 'ar.muyassar' })}
+              >
+                عربي — التفسير الميسر
+              </button>
+            </div>
+          </>
+        )
+      }
+      case 'ask-tafsir': {
+        const surah = C.surah(m.surah)
+        return (
+          <>
+            <div className="card__line">
+              تفسير الآية {arabic(m.ayah)} من سورة {surah?.name ?? ''} بأي تفسير؟
+            </div>
+            <div className="card__actions">
+              {TAFSIR_CHOICES.map((choice) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className="chip"
+                  onClick={() => onOpenAyah(m.surah, m.ayah, { tafsir: choice.id })}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )
+      }
+      case 'ask-surah': {
+        // The number and the request are on the card, so the answer survives a reload.
+        const ask: EditionAsk = {
+          tafsirId: m.tafsir,
+          translationId: m.translation,
+          wantsTafsir: m.wantsTafsir,
+          wantsTranslation: m.wantsTranslation,
+        }
+        return (
+          <>
+            <div className="card__line">الآية {arabic(m.ayah)} من أي سورة؟</div>
+            <div className="card__actions">
+              {COMMON_SURAHS.map((number) => {
+                const s = C.surah(number)
+                if (!s) return null
+                return (
+                  <button
+                    key={number}
+                    type="button"
+                    className="chip"
+                    onClick={() => finishAyah(number, m.ayah, ask)}
+                  >
+                    {s.name}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="card__line card__line--dim">أو اكتب اسم السورة.</div>
           </>
         )
       }
@@ -594,8 +739,59 @@ export function ChatScreen({
         return (
           <>
             <div className="card__line">ما لقيتش نتيجة لـ «{m.query}».</div>
-            <div className="card__line card__line--dim">
-              جرّب: «سورة الكهف»، «آية الكرسي»، «تلاوة المنشاوي»، «ابتهالات»، «خطبة».
+            {m.suggestions?.length ? (
+              <div className="card__actions">
+                {m.suggestions.map((s) => (
+                  <button key={s.query} type="button" className="chip" onClick={() => void submit(s.query)}>
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="card__line card__line--dim">
+                جرّب: «سورة الكهف»، «آية الكرسي»، «تلاوة المنشاوي»، «ابتهالات»، «خطبة».
+              </div>
+            )}
+          </>
+        )
+      case 'verse-choice':
+        return (
+          <>
+            <div className="card__line">مفيش آية مطابقة بالحرف لطلبك.</div>
+            <div className="card__line card__line--dim">دي أقرب الآيات — افتح اللي تقصده واسمعه من هناك:</div>
+            <div className="verse-picks">
+              {m.items.map((item) => {
+                const surah = C.surah(item.surah)
+                const entry = C.ayahs(item.surah).find((a) => a.number === item.ayah)
+                if (!surah || !entry) return null
+                return (
+                  <button
+                    key={`${item.surah}:${item.ayah}`}
+                    type="button"
+                    className="verse-pick"
+                    onClick={() => onOpenAyah(item.surah, item.ayah)}
+                  >
+                    <span className="verse-pick__text">{entry.text}</span>
+                    <span className="verse-pick__ref">
+                      سورة {surah.name} · الآية {arabic(item.ayah)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )
+      case 'reciter-miss':
+        return (
+          <>
+            <div className="card__line">مفيش قارئ بالاسم «{m.phrase}» عندنا.</div>
+            <div className="card__line card__line--dim">تحب أسمعك لمين؟</div>
+            <div className="card__actions">
+              {m.suggestions.map((s) => (
+                <button key={s.query} type="button" className="chip" onClick={() => void submit(s.query)}>
+                  {s.label}
+                </button>
+              ))}
             </div>
           </>
         )
