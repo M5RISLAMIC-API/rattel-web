@@ -1,0 +1,140 @@
+import * as C from './corpus'
+import { matchPhrase, phrase } from './normalizer'
+import { surahForms } from './gazetteer'
+import type { Reciter, Surah } from './types'
+
+/**
+ * Turns "شغل ياسر الدوسري سورة الكهف" into something playable without stalling:
+ * a missing qualifier falls back to the first available option. Port of Resolver.kt.
+ */
+export function hasSurah(reciter: Reciter, number: number): boolean {
+  return reciter.surahs.length === 0 || reciter.surahs.includes(number)
+}
+
+const MUQATTAAT: Record<string, number> = {
+  'ن': 68, 'عسق': 42, 'كهيعص': 19, 'طس': 27,
+  'المص': 7, 'المر': 13, 'يس': 36, 'طه': 20, 'ص': 38, 'ق': 50,
+}
+
+const PREFIXES = ['و', 'ف', 'ب', 'ل', 'ك']
+
+/** Drops a leading conjunction/preposition and the article, so "لياسر" matches "ياسر". */
+export function stripPrefix(token: string): string {
+  let t = token
+  if (t.length > 2) {
+    for (const p of PREFIXES) {
+      if (t.startsWith(p)) {
+        t = t.slice(1)
+        break
+      }
+    }
+  }
+  return t.replace(/^ال/, '')
+}
+
+export function reciterByName(query: string, readers: Reciter[]): Reciter | null {
+  const q = C.normalize(query).trim()
+  if (q.length < 2) return null
+  let best: Reciter | null = null
+  let bestScore = 0
+  let bestLength = 0
+  for (const r of readers) {
+    const name = C.normalize(r.name)
+    const english = C.normalize(r.englishName)
+    const id = C.normalize(r.id.replace(/\//g, ' '))
+    let tokenScore = 0
+    for (const raw of q.split(' ')) {
+      const token = stripPrefix(raw)
+      if (token.length >= 3 && (name.includes(token) || english.includes(token))) {
+        tokenScore = Math.max(tokenScore, 2 + Math.floor(token.length / 10))
+      }
+    }
+    const score =
+      name === q || english === q
+        ? 9
+        : name.length > 3 && q.includes(name)
+          ? 8
+          : english.length > 3 && q.includes(english)
+            ? 8
+            : name.startsWith(q) || english.startsWith(q)
+              ? 7
+              : name.includes(q) || english.includes(q)
+                ? 6
+                : tokenScore > 0
+                  ? tokenScore
+                  : id.includes(q)
+                    ? 1
+                    : 0
+    if (score > bestScore || (score === bestScore && score > 0 && name.length > bestLength)) {
+      bestScore = score
+      bestLength = name.length
+      best = r
+    }
+  }
+  return best
+}
+
+export function surahIn(text: string): Surah | null {
+  const normalized = C.normalize(text)
+  const tokenList = normalized.split(' ').filter(Boolean).map(stripPrefix)
+  let best: Surah | null = null
+  let bestLength = 0
+  for (const s of C.surahsList()) {
+    const name = C.normalize(s.name)
+    if (name.length >= 3) {
+      const stem = name.replace(/^ال/, '')
+      const hit = normalized.includes(name) || (stem.length >= 3 && normalized.includes(stem))
+      if (hit && stem.length > bestLength) {
+        best = s
+        bestLength = stem.length
+      }
+    } else if (name && tokenList.includes(name)) {
+      if (name.length > bestLength) {
+        best = s
+        bestLength = name.length
+      }
+    }
+  }
+  if (best) return best
+  for (const alias of Object.keys(MUQATTAAT)) {
+    const a = C.normalize(alias)
+    const hit = a.includes(' ') ? normalized.includes(a) : tokenList.includes(a)
+    if (hit) return C.surah(MUQATTAAT[alias]) ?? null
+  }
+  return null
+}
+
+export function surahByName(query: string): Surah | null {
+  const q = C.normalize(query).trim()
+  if (!q) return null
+  const list = C.surahsList()
+  return (
+    list.find((s) => C.normalize(s.name) === q) ??
+    list.find((s) => C.normalize(s.name).startsWith(q)) ??
+    surahForms().find((e) => e.forms.some((f) => f === q))?.surah ??
+    C.searchSurahs(query)[0] ??
+    null
+  )
+}
+
+/**
+ * The variant of a reciter that carries a named rewaya, or null when he has none.
+ * Callers must report the miss rather than quietly using a different rewaya.
+ */
+export function tilawaFor(reciter: Reciter, readers: Reciter[], rewaya: string): Reciter | null {
+  if (!rewaya) return null
+  const name = C.normalize(reciter.name)
+  const wanted = phrase(rewaya)
+  return readers.find((r) => C.normalize(r.name) === name && phrase(r.rewaya).includes(wanted)) ?? null
+}
+
+/** The first available tilawa variant for a reciter, used when none is named. */
+export function firstTilawa(reciter: Reciter, readers: Reciter[]): Reciter {
+  const name = C.normalize(reciter.name)
+  return readers.find((r) => C.normalize(r.name) === name && r.tilawa) ?? reciter
+}
+
+export function matchesReciter(text: string, reciter: Reciter): boolean {
+  const t = matchPhrase(text)
+  return t.includes(matchPhrase(reciter.name)) || t.includes(matchPhrase(reciter.englishName))
+}

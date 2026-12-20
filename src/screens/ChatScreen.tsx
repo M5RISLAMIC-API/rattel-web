@@ -1,0 +1,737 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { arabic, stamp } from '../lib/arabic'
+import { answerFor, resolvePlay } from '../lib/answers'
+import type { AnswerContext } from '../lib/answers'
+import * as C from '../lib/corpus'
+import { ayahFile } from '../lib/audioSources'
+import { nextId } from '../lib/messages'
+import { readJson, writeJson } from '../lib/storage'
+import type { Message } from '../lib/messages'
+import { firstTilawa, hasSurah, reciterByName } from '../lib/resolver'
+import { ensureReaders, ensureSheikhs, cachedReaders, cachedSheikhs } from '../lib/library'
+import { thumbById, thumbByUrl } from '../lib/images'
+import type { AudioItem, Reciter, Track, VideoCard } from '../lib/types'
+import { useVoiceInput } from '../lib/voice'
+import { usePlayer } from '../state/player'
+import { DownloadPill } from '../components/DownloadPill'
+import { IconMic, IconPlay, IconSend } from '../components/Icons'
+import { Photo } from '../components/Monogram'
+import { PlayerCard } from '../components/PlayerCard'
+import { Robot } from '../components/Robot'
+import type { RobotState } from '../components/Robot'
+
+const CHAT_KEY = 'rattel:chat:v1'
+
+/** The conversation survives a reload; the last 60 turns are kept. */
+function loadChat(): Message[] {
+  const saved = readJson<Message[]>(CHAT_KEY, [])
+  return Array.isArray(saved) ? saved.filter((m) => m && (m.role === 'user' || m.role === 'bot')) : []
+}
+
+const GREETING: Message = {
+  id: 'greeting',
+  role: 'bot',
+  at: new Date().toISOString(),
+  kind: 'greeting',
+  title: 'أهلًا بك، أنا عبدالله. اسألني عن آية أو تلاوة أو خطبة وأجهّزها لك.',
+  sub: 'جرّب: «سورة الكهف بصوت ياسر الدوسري» أو «آية الكرسي» أو «شغّل إذاعة»',
+}
+
+export function ChatScreen({
+  onOpenVideo,
+  onOpenFullPlayer,
+  onOpenAyah,
+  pendingQuery,
+  onPendingHandled,
+}: {
+  onOpenVideo: (video: { title: string; url: string; thumb?: string }) => void
+  onOpenFullPlayer: () => void
+  onOpenAyah: (surah: number, ayah: number) => void
+  pendingQuery: string
+  onPendingHandled: () => void
+}) {
+  const player = usePlayer()
+  const reduced = useReducedMotion()
+
+  const [messages, setMessages] = useState<Message[]>(() => {
+    const saved = loadChat()
+    return saved.length ? saved : [GREETING]
+  })
+  const [thinking, setThinking] = useState(false)
+  const [input, setInput] = useState('')
+  const [robot, setRobot] = useState<RobotState>('idle')
+  const [readers, setReaders] = useState<Reciter[]>(cachedReaders())
+
+  const lastSurah = useRef(0)
+  const lastAyah = useRef(0)
+  const lastReciter = useRef('')
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const cardEls = useRef(new Map<string, HTMLDivElement>())
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [cardVisible, setCardVisible] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    void ensureReaders().then((list) => {
+      if (alive) setReaders(list)
+    })
+    void ensureSheikhs()
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const context = useCallback((): AnswerContext => {
+    return {
+      readers: cachedReaders(),
+      sheikhs: cachedSheikhs(),
+      lastSurah: lastSurah.current,
+      lastAyah: lastAyah.current,
+      lastReciter: lastReciter.current,
+    }
+  }, [])
+
+  const scrollToEnd = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' })
+  }, [reduced])
+
+  useEffect(() => {
+    scrollToEnd()
+  }, [messages, thinking, scrollToEnd])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => writeJson(CHAT_KEY, messages.slice(-60)), 400)
+    return () => window.clearTimeout(timer)
+  }, [messages])
+
+  const play = useCallback(
+    (surahNumber: number, reciterQuery: string) => {
+      const resolved = resolvePlay(surahNumber, reciterQuery, '', cachedReaders())
+      if (!resolved) return
+      lastReciter.current = resolved.reciter.name
+      player.playQueue(resolved.queue, resolved.start)
+    },
+    [player],
+  )
+
+  const playAyah = useCallback(
+    (surahNumber: number, ayahNumber: number, reciterQuery: string) => {
+      const list = cachedReaders()
+      const pick =
+        (reciterQuery ? reciterByName(reciterQuery, list) : null) ??
+        list.find((r) => hasSurah(r, surahNumber)) ??
+        list[0]
+      if (!pick) {
+        play(surahNumber, reciterQuery)
+        return
+      }
+      const chosen = firstTilawa(pick, list)
+      lastReciter.current = chosen.name
+      const url = ayahFile(chosen.id, surahNumber, ayahNumber)
+      const surahName = C.surah(surahNumber)?.name ?? ''
+      if (url) {
+        const track: Track = {
+          title: 'سورة ' + surahName + ' · الآية ' + arabic(ayahNumber),
+          subtitle: chosen.name + ' · آية ' + arabic(ayahNumber),
+          url,
+          image: chosen.imgUrl,
+        }
+        player.playTrack(track)
+        return
+      }
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId(),
+          role: 'bot',
+          at: new Date().toISOString(),
+          kind: 'text',
+          lines: [
+            {
+              text: `${chosen.name} مالوش تسجيل آية-بآية، فشغّلت السورة كاملة.`,
+              variant: 'mute',
+            },
+          ],
+        },
+      ])
+      play(surahNumber, chosen.name)
+    },
+    [play, player],
+  )
+
+  const appendAyah = useCallback((surahNumber: number, ayahNumber: number) => {
+    lastSurah.current = surahNumber
+    lastAyah.current = ayahNumber
+    setMessages((prev) => [
+      ...prev,
+      { id: nextId(), role: 'bot', at: new Date().toISOString(), kind: 'ayah', surah: surahNumber, ayah: ayahNumber },
+    ])
+  }, [])
+
+  const appendTafsir = useCallback((surahNumber: number, ayahNumber: number) => {
+    setMessages((prev) => [
+      ...prev,
+      { id: nextId(), role: 'bot', at: new Date().toISOString(), kind: 'tafsir', surah: surahNumber, ayah: ayahNumber },
+    ])
+  }, [])
+
+  const submit = useCallback(
+    async (forced?: string) => {
+      const text = (forced ?? input).trim()
+      if (!text || thinking) return
+      setInput('')
+      setMessages((prev) => [...prev, { id: nextId(), role: 'user', text, at: new Date().toISOString() }])
+      setThinking(true)
+      setRobot('thinking')
+
+      // The parser needs the readers; the app fetches them before the first answer.
+      if (!cachedReaders().length) await ensureReaders().catch(() => [])
+      setReaders(cachedReaders())
+
+      await new Promise((resolve) => window.setTimeout(resolve, 120))
+      let answer
+      try {
+        answer = await answerFor(text, context())
+      } catch {
+        answer = {
+          messages: [
+            {
+              id: nextId(),
+              role: 'bot' as const,
+              at: new Date().toISOString(),
+              kind: 'text' as const,
+              lines: [{ text: 'حصلت مشكلة في فهم الطلب، جرّب صيغة أخرى.', variant: 'body' as const }],
+            },
+          ],
+        }
+      }
+      setMessages((prev) => [...prev, ...answer.messages])
+      setThinking(false)
+      setRobot((answer.robot as RobotState) ?? 'idle')
+
+      if (answer.remember?.surah) lastSurah.current = answer.remember.surah
+      if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
+      if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
+
+      if (answer.play && answer.play.queue.length) {
+        player.playQueue(answer.play.queue, answer.play.start)
+      }
+      if (answer.robot === 'notfound' || answer.robot === 'happy') {
+        window.setTimeout(() => setRobot('idle'), 2200)
+      }
+    },
+    [context, input, player, thinking],
+  )
+
+  const voice = useVoiceInput((text) => {
+    setInput(text)
+    void submit(text)
+  })
+
+  const startVoice = useCallback(() => {
+    setRobot('listening')
+    voice.start()
+  }, [voice])
+
+  useEffect(() => {
+    if (voice.listening) setRobot('listening')
+    else setRobot((current) => (current === 'listening' ? 'idle' : current))
+  }, [voice.listening])
+
+  useEffect(() => {
+    if (!pendingQuery) return
+    void submit(pendingQuery)
+    onPendingHandled()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingQuery])
+
+  // Which card owns what is playing, so the pinned bar can mirror it.
+  useEffect(() => {
+    if (!player.current) {
+      setActiveId(null)
+      return
+    }
+    const list = cachedReaders()
+    const match = messages.find((m) => {
+      if (m.role !== 'bot') return false
+      if (m.kind === 'play') {
+        const resolved = resolvePlay(m.surah, m.reciter, m.rewaya, list)
+        return resolved?.queue[resolved.start]?.url === player.current?.url
+      }
+      if (m.kind === 'item') return m.url === player.current?.url
+      return false
+    })
+    setActiveId(match ? match.id : null)
+  }, [messages, player.current])
+
+  useEffect(() => {
+    const el = activeId ? cardEls.current.get(activeId) : null
+    const root = scrollRef.current
+    if (!el || !root) {
+      setCardVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setCardVisible(entry.isIntersecting),
+      { root, threshold: 0.18 },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [activeId, messages])
+
+  const showPinned = Boolean(player.current && activeId && !cardVisible)
+
+  const pinnedSub = useMemo(() => {
+    const track = player.current
+    if (!track) return ''
+    const name = track.title.replace(/^سورة /, '').trim()
+    const surah = track.title.startsWith('سورة ') ? C.surahByName(name) : undefined
+    if (surah) {
+      const parts = [arabic(surah.ayahs) + ' آيات']
+      if (surah.type) parts.push(surah.type)
+      parts.push(track.subtitle)
+      return parts.join(' · ')
+    }
+    return track.subtitle
+  }, [player.current])
+
+  const registerCard = useCallback((id: string, el: HTMLDivElement | null) => {
+    if (el) cardEls.current.set(id, el)
+    else cardEls.current.delete(id)
+  }, [])
+
+  const botView = (m: Message) => {
+    if (m.role !== 'bot') return null
+    switch (m.kind) {
+      case 'greeting':
+        return (
+          <>
+            <div className="card__line">{m.title}</div>
+            <div className="card__line card__line--dim">{m.sub}</div>
+          </>
+        )
+      case 'text':
+        return (
+          <>
+            {m.lines.map((line, i) => (
+              <div
+                key={i}
+                className={
+                  line.variant === 'quran'
+                    ? 'card__quran'
+                    : line.variant === 'small' || line.variant === 'mute'
+                      ? 'card__line card__line--dim'
+                      : line.variant === 'danger'
+                        ? 'card__line'
+                        : 'card__line'
+                }
+                style={line.variant === 'danger' ? { color: 'var(--danger)' } : undefined}
+              >
+                {line.text}
+              </div>
+            ))}
+          </>
+        )
+      case 'ayah': {
+        const surah = C.surah(m.surah)
+        const entry = C.ayahs(m.surah).find((a) => a.number === m.ayah)
+        if (!surah || !entry) {
+          return <div className="card__line">ما لقيتش الآية دي.</div>
+        }
+        const reader = m.reciter || lastReciter.current
+        return (
+          <>
+            {m.confirm ? <div className="card__line card__line--dim">لقيت أقرب آية لطلبك:</div> : null}
+            <div className="card__quran">{entry.text}</div>
+            <div className="card__ref">
+              سورة {surah.name} · الآية {arabic(m.ayah)}
+              {reader ? ` · ${reader}` : ''}
+            </div>
+            <div className="card__actions">
+              <button type="button" className="chip" onClick={() => appendTafsir(m.surah, m.ayah)}>
+                تفسير
+              </button>
+              <button type="button" className="chip" onClick={() => playAyah(m.surah, m.ayah, reader)}>
+                تشغيل الآية
+              </button>
+              <button
+                type="button"
+                className="chip"
+                onClick={() => {
+                  appendAyah(m.surah, m.ayah + 1)
+                  playAyah(m.surah, m.ayah + 1, reader)
+                }}
+              >
+                الآية التالية
+              </button>
+            </div>
+            {m.note ? <div className="card__line card__line--dim">{m.note}</div> : null}
+          </>
+        )
+      }
+      case 'tafsir': {
+        const surah = C.surah(m.surah)
+        return (
+          <>
+            <div className="card__line">
+              تفسير الآية {arabic(m.ayah)} من سورة {surah?.name ?? ''}
+            </div>
+            <div className="card__line card__line--dim">الميسّر — يفتح في صفحة الآية</div>
+            <div className="card__actions">
+              <button type="button" className="chip" onClick={() => onOpenAyah(m.surah, m.ayah)}>
+                افتح التفسير
+              </button>
+              <button type="button" className="chip" onClick={() => onOpenAyah(m.surah, m.ayah)}>
+                ترجمة
+              </button>
+            </div>
+          </>
+        )
+      }
+      case 'play': {
+        const resolved = resolvePlay(m.surah, m.reciter, m.rewaya, readers)
+        if (!resolved) return <div className="card__line">جارٍ تحميل القرّاء…</div>
+        const surah = C.surah(m.surah)
+        const meta = surah
+          ? ['سورة ' + surah.name, arabic(surah.ayahs) + ' آيات', surah.type].filter(Boolean).join(' · ')
+          : ''
+        return (
+          <div ref={(el) => registerCard(m.id, el)}>
+            <PlayerCard
+              queue={resolved.queue}
+              startAt={resolved.start}
+              art={thumbById(resolved.reciter.id) ?? resolved.reciter.imgUrl}
+              name={resolved.reciter.name}
+              rewaya={[resolved.reciter.rewaya, resolved.reciter.tilawa].filter(Boolean).join(' · ')}
+              meta={meta}
+              note={m.note}
+              onOpenFull={onOpenFullPlayer}
+            />
+          </div>
+        )
+      }
+      case 'item': {
+        const track: Track = { title: m.title, subtitle: m.subtitle, url: m.url, image: m.image }
+        return (
+          <div ref={(el) => registerCard(m.id, el)}>
+            <div className="card__line">{m.title}</div>
+            <PlayerCard
+              queue={[track]}
+              startAt={0}
+              art={m.image}
+              name={m.speaker || m.title}
+              rewaya={m.subtitle}
+              downloadUrl={m.url}
+              downloadTitle={m.title}
+              onOpenFull={onOpenFullPlayer}
+            />
+          </div>
+        )
+      }
+      case 'radio':
+        return (
+          <>
+            <div className="card__line">إذاعات مباشرة</div>
+            {m.stations.map((station) => (
+              <button
+                key={station.url}
+                type="button"
+                className="media-row"
+                onClick={() =>
+                  player.playTrack({
+                    title: station.title,
+                    subtitle: 'بث مباشر · ' + station.country,
+                    url: station.url,
+                  })
+                }
+              >
+                <span className="media-row__play" aria-hidden>
+                  <IconPlay size={13} />
+                </span>
+                <span className="grow">
+                  <span className="media-row__title">{station.title}</span>
+                  <span className="media-row__meta">{station.country}</span>
+                </span>
+              </button>
+            ))}
+          </>
+        )
+      case 'audio-list':
+        return (
+          <>
+            {m.items.map((item: AudioItem, i) => {
+              const speaker = m.speakers.find((s) => item.subtitle.includes(s.name))
+              return (
+                <button
+                  key={item.url + i}
+                  type="button"
+                  className="media-row"
+                  onClick={() => {
+                    const track: Track = {
+                      title: item.title,
+                      subtitle: item.subtitle,
+                      url: item.url,
+                      image: speaker?.imgUrl ?? '',
+                    }
+                    player.playTrack(track)
+                    setMessages((prev) => [
+                      ...prev,
+                      {
+                        id: nextId(),
+                        role: 'bot',
+                        at: new Date().toISOString(),
+                        kind: 'item',
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        speaker: speaker?.name ?? '',
+                        image: speaker?.imgUrl ?? '',
+                        url: item.url,
+                      },
+                    ])
+                  }}
+                >
+                  <Photo
+                    src={speaker ? thumbByUrl(speaker.imgUrl) ?? speaker.imgUrl : ''}
+                    name={speaker?.name ?? item.title}
+                    size={36}
+                    className="media-row__photo"
+                  />
+                  <span className="grow">
+                    <span className="media-row__title">{item.title}</span>
+                    <span className="media-row__meta">{item.subtitle}</span>
+                  </span>
+                  <span className="media-row__play" aria-hidden>
+                    <IconPlay size={13} />
+                  </span>
+                </button>
+              )
+            })}
+          </>
+        )
+      case 'section-ask':
+        return (
+          <>
+            <div className="card__line">{m.title} — أي واحد تحب أسمعه لك؟</div>
+            <div className="card__line card__line--dim">قل اسم العنصر، أو «هات القائمة» لو عايز تشوف الكل.</div>
+          </>
+        )
+      case 'video': {
+        const pick = m.pick as VideoCard | undefined
+        return (
+          <>
+            <div className="card__line">{m.speaker ? 'فيديوهات ' + m.speaker : 'الخطب المرئية'}</div>
+            {pick ? (
+              <>
+                <div className="card__line card__line--dim">{pick.title}</div>
+                <button
+                  type="button"
+                  className="card__button"
+                  onClick={() => onOpenVideo({ title: pick.title, url: pick.url, thumb: pick.thumb })}
+                >
+                  شاهد داخل التطبيق
+                </button>
+              </>
+            ) : (
+              <div className="card__line card__line--dim">مفيش فيديو متاح الآن.</div>
+            )}
+            <a className="card__button card__button--ghost" href={m.url} target="_blank" rel="noreferrer">
+              افتح على يوتيوب
+            </a>
+          </>
+        )
+      }
+      case 'reels':
+        return (
+          <>
+            <div className="card__line">مقاطع مرئية</div>
+            {m.clips.map((clip) => (
+              <div key={clip.url} className="media-row">
+                <button
+                  type="button"
+                  className="grow"
+                  style={{ textAlign: 'start' }}
+                  onClick={() => onOpenVideo({ title: clip.title, url: clip.url })}
+                >
+                  <span className="media-row__title">{clip.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="media-row__play"
+                  aria-label="تشغيل"
+                  onClick={() => onOpenVideo({ title: clip.title, url: clip.url })}
+                >
+                  <IconPlay size={13} />
+                </button>
+                <DownloadPill url={clip.url} title={clip.title} />
+              </div>
+            ))}
+          </>
+        )
+      case 'notfound':
+        return (
+          <>
+            <div className="card__line">ما لقيتش نتيجة لـ «{m.query}».</div>
+            <div className="card__line card__line--dim">
+              جرّب: «سورة الكهف»، «آية الكرسي»، «تلاوة المنشاوي»، «ابتهالات»، «خطبة».
+            </div>
+          </>
+        )
+      default:
+        return null
+    }
+  }
+
+  return (
+    <div className="screen">
+      <header className="chat__head">
+        <Robot state={robot} size={44} />
+        <div className="grow">
+          <div className="chat__title">المحادثة</div>
+          <div className="chat__sub">عبدالله — اسأل عن آية أو تلاوة أو خطبة</div>
+        </div>
+      </header>
+
+      <AnimatePresence initial={false}>
+        {showPinned && player.current && (
+          <motion.div
+            className="pinned"
+            initial={reduced ? { opacity: 0 } : { y: -12, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={reduced ? { opacity: 0 } : { y: -12, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            onClick={() => {
+              const el = activeId ? cardEls.current.get(activeId) : null
+              el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+            }}
+          >
+            <Photo src={player.current.image} name={player.current.subtitle} size={36} className="pinned__art" />
+            <div className="grow">
+              <div className="pinned__title ellipsis">{player.current.title}</div>
+              <div className="pinned__sub ellipsis">{pinnedSub}</div>
+            </div>
+            <button
+              type="button"
+              className="pinned__toggle"
+              aria-label={player.playing ? 'إيقاف مؤقت' : 'تشغيل'}
+              onClick={(e) => {
+                e.stopPropagation()
+                player.toggle()
+              }}
+            >
+              {player.playing ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <rect x="6.5" y="4.5" width="4" height="15" rx="1.6" />
+                  <rect x="13.5" y="4.5" width="4" height="15" rx="1.6" />
+                </svg>
+              ) : (
+                <IconPlay size={14} />
+              )}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="screen__body scroll" ref={scrollRef}>
+        <div className="thread">
+          <div className="day">اليوم</div>
+          {messages.map((m) => {
+            if (m.role === 'user') {
+              return (
+                <motion.div
+                  key={m.id}
+                  className="msg msg--user"
+                  initial={reduced ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+                >
+                  <div className="msg__column">
+                    <div className="bubble">{m.text}</div>
+                    <div className="stamp">{stamp(new Date(m.at))}</div>
+                  </div>
+                </motion.div>
+              )
+            }
+            return (
+              <motion.div
+                key={m.id}
+                className="msg"
+                initial={reduced ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+              >
+                <Robot state="idle" size={34} className="msg__avatar" />
+                <div className="card">
+                  {botView(m)}
+                  <div className="stamp">{stamp(new Date(m.at))}</div>
+                </div>
+              </motion.div>
+            )
+          })}
+
+          <AnimatePresence>
+            {thinking && (
+              <motion.div
+                className="msg"
+                initial={reduced ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+              >
+                <Robot state="thinking" size={34} className="msg__avatar" />
+                <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="card__line card__line--dim" style={{ margin: 0 }}>
+                    أفكر…
+                  </span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {voice.error ? (
+        <div className="voice-note">
+          <span>{voice.error}</span>
+        </div>
+      ) : null}
+
+      <div className="composer">
+        <div className="composer__field">
+          <input
+            className="composer__input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit()
+            }}
+            placeholder="اكتب سؤالك…"
+            aria-label="اكتب سؤالك"
+            enterKeyHint="send"
+          />
+          <button
+            type="button"
+            className={`composer__mic ${voice.listening ? 'is-live' : ''}`}
+            aria-label="بحث بالصوت"
+            onClick={startVoice}
+          >
+            <IconMic size={19} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className="composer__send"
+          aria-label="إرسال"
+          disabled={!input.trim() || thinking}
+          onClick={() => void submit()}
+        >
+          <IconSend size={20} />
+        </button>
+      </div>
+
+
+    </div>
+  )
+}
