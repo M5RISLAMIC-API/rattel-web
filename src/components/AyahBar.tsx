@@ -7,7 +7,6 @@ import * as C from '../lib/corpus'
 import { thumbById } from '../lib/images'
 import { sameItem } from '../lib/itemIdentity'
 import { cachedReaders } from '../lib/library'
-import { playSurahWith } from '../lib/play'
 import { firstTilawa, hasSurah, reciterByName } from '../lib/resolver'
 import { usePlayer, usePlayerTime } from '../state/player'
 import type { Reciter } from '../lib/types'
@@ -30,12 +29,15 @@ export function AyahBar({
   surah,
   ayah,
   reciterName = '',
+  reciterId,
   pickable = false,
   onPick,
 }: {
   surah: number
   ayah: number
   reciterName?: string
+  /** The exact recording to play, when the answer resolved one. */
+  reciterId?: string
   pickable?: boolean
   onPick?: (name: string) => void
 }) {
@@ -46,9 +48,13 @@ export function AyahBar({
   const readers = cachedReaders()
 
   const chosen = useMemo(() => {
+    if (reciterId) {
+      const exact = readers.find((r) => r.id === reciterId)
+      if (exact) return exact
+    }
     const pick = (reciterName ? reciterByName(reciterName, readers, surah) : null) ?? readers[0]
     return pick ? firstTilawa(pick, readers) : null
-  }, [reciterName, readers, surah])
+  }, [reciterId, reciterName, readers, surah])
 
   if (!chosen) return null
 
@@ -75,8 +81,18 @@ export function AyahBar({
       })
       return
     }
-    // No per-ayah set for this reciter: the surah itself, never another surah.
-    if (hasSurah(chosen, surah)) playSurahWith(player, surah, chosen.name)
+    // No per-ayah set for this recording: the surah itself, built from the exact id —
+    // playing by name would fall back to the reader's default rewaya (a ورش request
+    // played حفص this way).
+    if (hasSurah(chosen, surah)) {
+      const surahName = C.surah(surah)?.name ?? ''
+      player.playTrack({
+        title: 'سورة ' + surahName,
+        subtitle: chosen.name + (chosen.rewaya ? ' · ' + chosen.rewaya : ''),
+        url: Api.audioPath(chosen.id, surah),
+        image: art,
+      })
+    }
   }
 
   const seen = new Set<string>()

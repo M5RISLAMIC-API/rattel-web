@@ -14,6 +14,8 @@ export type BotMessage =
       surah: number
       ayah: number
       reciter?: string
+      /** The exact recording (key/rewaya/tilawa) the card must play, when one was resolved. */
+      reciterId?: string
       note?: string
       confirm?: boolean
       /** A translation or tafsir shown under the Arabic verse, with its own attribution. */

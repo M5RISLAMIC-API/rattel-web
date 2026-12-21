@@ -121,6 +121,19 @@ export function ChatScreen({
   const [readers, setReaders] = useState<Reciter[]>(cachedReaders())
   // The language he last asked a translation in, so «فرنسي» can follow «انجليزي».
   const lastTranslation = useRef<string | null>(null)
+  // A modifier that arrived before there was a verse to apply it to, kept with the
+  // thread so a reload does not lose it, and how many times we have asked for a verse.
+  const pendingModifier = useRef<AnswerContext['pendingModifier']>(
+    (() => {
+      try {
+        const raw = window.localStorage.getItem('rattel:pending:v1')
+        return raw ? (JSON.parse(raw) as AnswerContext['pendingModifier']) : null
+      } catch {
+        return null
+      }
+    })(),
+  )
+  const pendingAsks = useRef(0)
 
   const lastSurah = useRef(0)
   const lastAyah = useRef(0)
@@ -154,6 +167,8 @@ export function ChatScreen({
       lastAyah: lastAyah.current,
       lastReciter: lastReciter.current,
       lastTranslation: lastTranslation.current,
+      pendingModifier: pendingModifier.current,
+      pendingAsks: pendingAsks.current,
     }
   }, [])
 
@@ -169,6 +184,24 @@ export function ChatScreen({
       if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
       if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
       if (answer.remember?.translation) lastTranslation.current = answer.remember.translation
+      // A question holds the modifier; any other answer spends it. Nothing carries over
+      // into a later, unrelated request.
+      if (answer.pendingModifier) {
+        pendingModifier.current = answer.pendingModifier
+        pendingAsks.current += 1
+      } else {
+        pendingModifier.current = null
+        pendingAsks.current = 0
+      }
+      try {
+        if (pendingModifier.current) {
+          window.localStorage.setItem('rattel:pending:v1', JSON.stringify(pendingModifier.current))
+        } else {
+          window.localStorage.removeItem('rattel:pending:v1')
+        }
+      } catch {
+        /* storage blocked */
+      }
       if (answer.play && answer.play.queue.length) player.playQueue(answer.play.queue, answer.play.start)
       if (answer.open) {
         onOpenAyah(answer.open.surah, answer.open.ayah, {
@@ -485,7 +518,7 @@ export function ChatScreen({
               سورة {surah.name} · الآية {arabic(m.ayah)}
               {reader ? ` · ${reader}` : ''}
             </div>
-            <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} />
+            <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} reciterId={m.reciterId} />
             {m.edition ? (
               <EditionBlock id={m.edition.id} kind={m.edition.kind} surah={m.surah} ayah={m.ayah} />
             ) : null}

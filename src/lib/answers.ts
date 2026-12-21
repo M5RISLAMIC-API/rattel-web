@@ -9,7 +9,7 @@ import type { BotMessage, Message, Suggestion } from './messages'
 import { phrase } from './normalizer'
 import { thumbById } from './images'
 import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, variantFor } from './resolver'
-import { DEFAULT_TAFSIR } from './tafsir'
+import { DEFAULT_TAFSIR, labelOf } from './tafsir'
 import type { AudioItem, Reciter, Sheikh, Track } from './types'
 
 /** An ayah number waiting for its surah, plus the edition the request named. */
@@ -31,6 +31,10 @@ export type AnswerContext = {
   lastTranslation?: string | null
   /** Set while the last answer asked which surah an ayah number belongs to. */
   pending?: PendingAyah | null
+  /** A modifier that arrived before there was a verse to apply it to. */
+  pendingModifier?: { reciter?: string; translation?: string | null; tafsir?: string | null } | null
+  /** How many times the question has been asked in a row without an answer. */
+  pendingAsks?: number
 }
 
 export type Answer = {
@@ -44,6 +48,8 @@ export type Answer = {
   open?: { surah: number; ayah: number; tafsir?: string | null; translation?: string | null }
   /** The answer asked which surah: the number and the request wait for his reply. */
   pending?: PendingAyah
+  /** A modifier waiting for the verse that will consume it. */
+  pendingModifier?: { reciter?: string; translation?: string | null; tafsir?: string | null } | null
 }
 
 function bot(payload: BotMessage): Message {
@@ -89,7 +95,9 @@ export function resolvePlay(
   const queue: Track[] = numbers.map((n) => ({
     title: 'سورة ' + (C.surah(n)?.name ?? ''),
     subtitle: chosen.name + (chosen.rewaya ? ' · ' + chosen.rewaya : ''),
-    url: Api.audioPath(chosen.id, n),
+    // Absolute against the API origin: on the published site a bare path resolves
+    // against m5rislamic-api.github.io and 404s before the player ever loads it.
+    url: Api.absoluteUrl(Api.audioPath(chosen.id, n)),
     image: thumbById(chosen.id) ?? chosen.imgUrl,
   }))
   const index = numbers.indexOf(surahNumber)
@@ -142,7 +150,13 @@ function ayahSearchMessages(hits: { surah: number; number: number }[], request: 
   })
 }
 
-function ayahMessages(surahNumber: number, ayahNumber: number, reciterName = '', note?: string): Message[] {
+function ayahMessages(
+  surahNumber: number,
+  ayahNumber: number,
+  reciterName = '',
+  note?: string,
+  reciterId?: string,
+): Message[] {
   const surah = C.surah(surahNumber)
   const entry = C.ayahs(surahNumber).find((a) => a.number === ayahNumber)
   if (!surah || !entry) {
@@ -153,7 +167,16 @@ function ayahMessages(surahNumber: number, ayahNumber: number, reciterName = '',
       }),
     ]
   }
-  return [bot({ kind: 'ayah', surah: surahNumber, ayah: ayahNumber, reciter: reciterName || undefined, note })]
+  return [
+    bot({
+      kind: 'ayah',
+      surah: surahNumber,
+      ayah: ayahNumber,
+      reciter: reciterName || undefined,
+      reciterId,
+      note,
+    }),
+  ]
 }
 
 function videoAnswer(kind: 'youtube' | 'reels', request: string, ctx: AnswerContext): Promise<Answer> {
@@ -288,7 +311,6 @@ function editionAnswer(ask: EditionAsk, surah: number, ayah: number): Answer {
       messages: [
         bot({ kind: 'ayah', surah, ayah, edition }),
       ],
-      open: { surah, ayah, tafsir: ask.tafsirId, translation: ask.translationId },
       remember: { surah, ayah, translation: ask.translationId },
       robot: 'happy',
     }
@@ -406,15 +428,24 @@ function reciterMiss(
 }
 
 /** The verse card for a named ayah, carrying the reciter he asked for. */
-function verseCard(surah: number, ayah: number, request: string, ctx: AnswerContext): Answer {
-  const named = reciterByName(request, ctx.readers, surah)
-  const chosen = named ? firstTilawa(named, ctx.readers) : null
+function verseCard(
+  surah: number,
+  ayah: number,
+  request: string,
+  ctx: AnswerContext,
+  reciterId?: string,
+): Answer {
+  // The exact recording, when the caller resolved one: a named rewaya must reach the
+  // card as its own id, or the card falls back to the reader's default recording.
+  const exact = reciterId ? ctx.readers.find((r) => r.id === reciterId) ?? null : null
+  const named = exact ?? reciterByName(request, ctx.readers, surah)
+  const chosen = exact ?? (named ? firstTilawa(named, ctx.readers) : null)
   const note =
     chosen && !ayahFile(chosen.id, surah, ayah)
       ? `${chosen.name} مالوش تسجيل آية-بآية، فالتشغيل هيبقى للسورة كاملة.`
       : undefined
   return {
-    messages: ayahMessages(surah, ayah, chosen?.name ?? '', note),
+    messages: ayahMessages(surah, ayah, chosen?.name ?? '', note, chosen?.id),
     remember: { surah, ayah, reciter: chosen?.name },
     robot: 'happy',
   }
@@ -424,10 +455,16 @@ function verseCard(surah: number, ayah: number, request: string, ctx: AnswerCont
  * An ayah he named, with the reciter he named. A name the app cannot place is a
  * question, never a silent substitution.
  */
-function verseOrMiss(surah: number, ayah: number, request: string, ctx: AnswerContext): Answer {
+function verseOrMiss(
+  surah: number,
+  ayah: number,
+  request: string,
+  ctx: AnswerContext,
+  reciterId?: string,
+): Answer {
   const miss = reciterMiss(voicePhrase(request), surah, ayah, ctx.readers)
   if (miss) return miss
-  return verseCard(surah, ayah, request, ctx)
+  return verseCard(surah, ayah, request, ctx, reciterId)
 }
 
 
@@ -629,9 +666,26 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   if (p.surahNumber > 0 && p.reciterQuery) {
     const reciterFlat = C.normalize(p.reciterQuery).replace(/\s+/g, '')
     const surahFlat = C.normalize(C.surah(p.surahNumber)?.name ?? '').replace(/\s+/g, '')
-    if (surahFlat && reciterFlat.includes(surahFlat)) p.surahNumber = 0
+    // Only when the message is longer than the surah's own name: «يوسف» on its own is the
+    // surah, not a reader whose name happens to contain «يوسف».
+    const messageFlat = C.normalize(t).replace(/\s+/g, '')
+    if (surahFlat && reciterFlat.includes(surahFlat) && messageFlat !== surahFlat) p.surahNumber = 0
   }
   const namesVerse = p.ayahNumber > 0 || p.surahNumber > 0
+  // A modifier that was waiting for a verse applies to the first verse or surah that
+  // arrives, and only where the message names nothing of its own: «الحصري» then «سورة
+  // يوسف» plays يوسف in الحصري, while «آية الكرسي بصوت المنشاوي» keeps المنشاوي.
+  if (ctx.pendingModifier && namesVerse) {
+    if (!p.reciterQuery && ctx.pendingModifier.reciter) p.reciterQuery = ctx.pendingModifier.reciter
+    if (!p.translationId && ctx.pendingModifier.translation) {
+      p.translationId = ctx.pendingModifier.translation
+      p.wantsTranslation = true
+    }
+    if (!p.tafsirId && ctx.pendingModifier.tafsir) {
+      p.tafsirId = ctx.pendingModifier.tafsir
+      p.wantsTafsir = true
+    }
+  }
 
   // «تفسير» on its own means the ayah he was just reading. A verse he names wins over
   // that: a specific request executes, an unspecified one is a question.
@@ -691,19 +745,52 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
     const reciterWord = explicit || exactName ? p.reciterQuery : ''
     if (!namesVerse && (languageWord || tafsirWord || reciterWord)) {
       if (!ctx.lastSurah || !ctx.lastAyah) {
+        // Nothing to apply it to yet: the modifier waits, and the next verse or surah
+        // consumes it. A newer one replaces it, and the question names what it holds.
+        const waiting = {
+          ...(ctx.pendingModifier ?? {}),
+          ...(reciterWord ? { reciter: reciterWord } : {}),
+          ...(languageWord ? { translation: languageWord } : {}),
+          ...(tafsirWord ? { tafsir: DEFAULT_TAFSIR } : {}),
+        }
+        const asks = ctx.pendingAsks ?? 0
+        // Two unanswered questions in a row end in a plain line, never a third copy of
+        // the same question.
+        if (asks >= 2) {
+          return {
+            pendingModifier: null,
+            messages: [
+              bot({
+                kind: 'text',
+                lines: [{ text: 'مش فاهم، قولي اسم السورة أو رقم الآية وأنا أنفّذ طلبك.', variant: 'body' }],
+              }),
+            ],
+            robot: 'idle',
+          }
+        }
+        const held = waiting.reciter
+          ? `تمام، ${waiting.reciter}`
+          : waiting.translation
+            ? `تمام، ${labelOf(waiting.translation)}`
+            : waiting.tafsir
+              ? 'تمام، التفسير'
+              : ''
         return {
+          pendingModifier: waiting,
           messages: [
             bot({
               kind: 'text',
               lines: [
                 {
-                  text: reciterWord
-                    ? `${reciterWord} — أي آية أو سورة تحبها؟`
+                  text: held
+                    ? `${held} — أي سورة أو آية؟`
                     : 'قولي الآية الأول، وأنا أطبّق الطلب ده عليها على طول.',
                   variant: 'body',
                 },
                 {
-                  text: 'مثال: «آية الكرسي بصوت المنشاوي»، وبعدها «الحصري» أو «فرنسي» أو «التفسير».',
+                  text: asks >= 1
+                    ? 'اكتب مثلًا: «سورة يوسف» أو «البقرة ٢٥٥» أو «آية الكرسي».'
+                    : 'مثال: «آية الكرسي بصوت المنشاوي»، وبعدها «الحصري» أو «فرنسي» أو «التفسير».',
                   variant: 'mute',
                 },
               ],
@@ -719,7 +806,31 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
           ctx.lastAyah,
         )
       }
-      if (reciterWord) return verseOrMiss(ctx.lastSurah, ctx.lastAyah, reciterWord, ctx)
+      if (reciterWord) {
+        const variant = p.rewayaQuery || p.tilawaQuery
+        if (variant) {
+          const pick = reciterByName(reciterWord, ctx.readers, ctx.lastSurah)
+          const has = pick ? variantFor(pick, ctx.readers, variant) : null
+          if (!has) {
+            return {
+              messages: [
+                bot({
+                  kind: 'text',
+                  lines: [
+                    {
+                      text: `${reciterWord} مالوش تسجيل برواية ${variant}، اختار رواية تانية.`,
+                      variant: 'body',
+                    },
+                  ],
+                }),
+              ],
+              robot: 'idle',
+            }
+          }
+          return verseOrMiss(ctx.lastSurah, ctx.lastAyah, `${reciterWord} ${variant}`, ctx, has.id)
+        }
+        return verseOrMiss(ctx.lastSurah, ctx.lastAyah, reciterWord, ctx)
+      }
       return editionAnswer(
         { tafsirId: DEFAULT_TAFSIR, translationId: null, wantsTafsir: true, wantsTranslation: false },
         ctx.lastSurah,
@@ -758,7 +869,10 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
 
   if (p.ayahNumber > 0 && p.surahNumber > 0) {
     if (wantsEdition(p)) return editionAnswer(p, p.surahNumber, p.ayahNumber)
-    return verseOrMiss(p.surahNumber, p.ayahNumber, t, ctx)
+    const variantWord = p.rewayaQuery || p.tilawaQuery
+    const base = reciterByName(t, ctx.readers, p.surahNumber)
+    const variantPick = variantWord && base ? variantFor(base, ctx.readers, variantWord) : null
+    return verseOrMiss(p.surahNumber, p.ayahNumber, t, ctx, variantPick?.id)
   }
 
   if (p.surahNumber > 0) {

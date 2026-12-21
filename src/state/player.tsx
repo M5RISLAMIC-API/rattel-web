@@ -48,6 +48,8 @@ const EMPTY: PlayerMeta = {
 }
 
 let shared: HTMLAudioElement | null = null
+/** Watches the first seconds of a load: no media means an honest error, not a fake timer. */
+const watchdog: { current: number | null } = { current: null }
 function audioEl(): HTMLAudioElement {
   if (!shared) {
     shared = new Audio()
@@ -83,6 +85,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     requestAudioFocus()
     attempts.current = 0
     el.src = absolute(track.url)
+    // Never pretend to play: if nothing arrives shortly, say so and stop the timer
+    // instead of showing a pause icon and a ticking clock over silence.
+    if (watchdog.current) window.clearTimeout(watchdog.current)
+    watchdog.current = window.setTimeout(() => {
+      const player = audioEl()
+      if (player.paused || !player.currentTime) {
+        setMeta((m) => ({
+          ...m,
+          preparing: false,
+          playing: false,
+          failed: true,
+          error: 'مش قادر أشغّل التسجيل',
+        }))
+      }
+    }, 9000)
     // A card comes back where it stopped, at its own position.
     const saved = resumeFor(track.url)
     if (saved && saved.ms > 4000) {

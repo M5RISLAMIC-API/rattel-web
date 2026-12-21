@@ -1,7 +1,7 @@
 {
   "name": "rattel-web",
   "private": true,
-  "version": "1.16.5",
+  "version": "1.16.7",
   "description": "رتّل — نسخة الويب (React + TypeScript)",
   "type": "module",
   "scripts": {
