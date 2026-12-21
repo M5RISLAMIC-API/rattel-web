@@ -539,6 +539,77 @@ function alefInsensitive(text: string): ReturnType<typeof C.search> {
     .map((item) => item.entry)
 }
 
+/**
+ * The verse he quoted, searched inside one surah only.
+ *
+ * «نص ثم سورة» means: look for these words in this surah. If they are not there, say so
+ * and offer the nearest ayahs of that surah — never answer from another surah.
+ */
+function quoteInSurah(text: string, surah: number, ctx: AnswerContext): Answer | null {
+  const surahName = C.surah(surah)?.name ?? ''
+  // The verse words only: the surah he named, «سورة», the reader and the request words
+  // are not part of the verse, and «سورة الحجر» alone must not become a search.
+  const surahWords = C.normalize(surahName).split(' ').filter(Boolean)
+  const wanted = C.normalize(stripRequestWords(text, ctx.readers))
+    .split(' ')
+    .filter((w) => w.length >= 3 && !/^سور|^ايه|^الايه/.test(w) && !surahWords.includes(w))
+  if (wanted.length < 2) return null
+  const ayahs = C.ayahs(surah)
+  if (!ayahs.length) return null
+  const scored = ayahs.map((entry) => {
+    const body = C.normalize(entry.text)
+    const flat = body.replace(/ا/g, '')
+    const carried = wanted.filter((w) => body.includes(w) || flat.includes(w.replace(/ا/g, ''))).length
+    return { entry, carried }
+  })
+  const best = Math.max(...scored.map((s) => s.carried))
+  const reciter = reciterByName(text, ctx.readers, surah)
+  const chosen = reciter ? firstTilawa(reciter, ctx.readers) : null
+  if (best >= 2) {
+    const top = scored.filter((s) => s.carried === best).slice(0, 2)
+    return {
+      messages: ayahSearchMessages(
+        top.map((s) => ({ surah, number: s.entry.number })),
+        text,
+        ctx,
+      ),
+      remember: { surah, ayah: top[0].entry.number, reciter: chosen?.name },
+      robot: 'happy',
+    }
+  }
+  // Not in this surah: name it, and offer what is there rather than answering elsewhere.
+  // The reader he named is the instruction even when the verse is not in this surah:
+  // the choice he picks must play in that reader's voice.
+  const voice = chosen?.name ? ` بصوت ${chosen.name}` : ''
+  const items = scored.slice(0, 3).map((s) => ({
+    label: `الآية ${arabic(s.entry.number)}`,
+    query: `${surahName} ${s.entry.number}${voice}`,
+  }))
+  return {
+    messages: [
+      bot({
+        kind: 'chips',
+        line: `مفيش الآية دي بكلماتها في سورة ${surahName}.`,
+        hint: 'اختار آية من السورة، أو اكتب نص تاني.',
+        items,
+      }),
+    ],
+    robot: 'idle',
+  }
+}
+
+/** The surah he named outright with «سورة X», or 0. */
+function explicitSurahIn(text: string): number {
+  const words = C.normalize(text).split(' ')
+  const at = words.findIndex((w) => w === 'سوره' || w === 'سور' || w === 'سورة')
+  if (at < 0) return 0
+  const found =
+    C.searchSurahs(words.slice(at + 1, at + 3).join(' '))[0] ??
+    C.searchSurahs(words[at + 1] ?? '')[0] ??
+    C.searchSurahs(words[at + 2] ?? '')[0]
+  return found?.number ?? 0
+}
+
 function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
   const searchable = stripRequestWords(text, ctx.readers)
   const query = searchable.length >= 2 ? searchable : text
@@ -556,9 +627,17 @@ function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
   const alef = dropRepeated(alefInsensitive(query), text, ctx)
   if (alef.length) {
     const first = alef[0]
+    // The reader he named travels with the verse here too: this fallback used to return
+    // the verse alone, so «… سُورَ يَاسِر الدوسري» played the default reader.
+    const named = reciterByName(text, ctx.readers, first.surah)
+    const chosen = named ? firstTilawa(named, ctx.readers) : null
+    const note =
+      chosen && !ayahFile(chosen.id, first.surah, first.number)
+        ? `${chosen.name} مالوش تسجيل آية-بآية، فالتشغيل هيبقى للسورة كاملة.`
+        : undefined
     return {
-      messages: ayahMessages(first.surah, first.number),
-      remember: { surah: first.surah, ayah: first.number },
+      messages: ayahMessages(first.surah, first.number, chosen?.name ?? '', note, chosen?.id),
+      remember: { surah: first.surah, ayah: first.number, reciter: chosen?.name },
       robot: 'happy',
     }
   }
@@ -589,6 +668,7 @@ function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
           surah: best.entry.surah,
           ayah: best.entry.number,
           reciter: chosen?.name,
+          reciterId: chosen?.id,
           note,
           confirm: true,
         }),
@@ -659,6 +739,15 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   const video = videoIntent(t)
   if (video) return videoAnswer(video, t, ctx)
 
+  // «سورة الحجر» named outright scopes the search, even when the verse text carries
+  // another surah's name («… خلقنا الإنسان …» must not open سورة الإنسان), and even
+  // though that surah word is exactly what stops looksQuoted from firing.
+  const explicitSurah = explicitSurahIn(t)
+  if (explicitSurah > 0) {
+    const scoped = quoteInSurah(t, explicitSurah, ctx)
+    if (scoped) return scoped
+  }
+
   // The words of a verse come before any guess about a surah or a reciter: his
   // sentence is the verse, and «صالح» inside it is not a reciter's name.
   if (looksQuoted(t)) {
@@ -677,6 +766,9 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
     const messageFlat = C.normalize(t).replace(/\s+/g, '')
     if (surahFlat && reciterFlat.includes(surahFlat) && messageFlat !== surahFlat) p.surahNumber = 0
   }
+  // «سورة الحجر» is the surah he named, even when the verse text carries another surah's
+  // name («… خلقنا الإنسان …» read as سورة الإنسان). The explicit «سورة X» wins.
+  if (explicitSurah > 0) p.surahNumber = explicitSurah
   const namesVerse = p.ayahNumber > 0 || p.surahNumber > 0
   // A modifier that was waiting for a verse applies to the first verse or surah that
   // arrives, and only where the message names nothing of its own: «الحصري» then «سورة
