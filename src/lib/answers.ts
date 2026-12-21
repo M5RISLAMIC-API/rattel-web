@@ -11,6 +11,8 @@ import { thumbById } from './images'
 import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, variantFor } from './resolver'
 import { DEFAULT_TAFSIR, DEFAULT_TRANSLATION, labelOf } from './tafsir'
 import type { AudioItem, Reciter, Sheikh, Track } from './types'
+import { emptyRequest } from './session'
+import type { RequestState } from './session'
 
 /** An ayah number waiting for its surah, plus the edition the request named. */
 export type PendingAyah = {
@@ -41,6 +43,8 @@ export type AnswerContext = {
   } | null
   /** How many times the question has been asked in a row without an answer. */
   pendingAsks?: number
+  /** The conversation's current request: what a new message starts from. */
+  state?: RequestState | null
 }
 
 export type Answer = {
@@ -56,6 +60,8 @@ export type Answer = {
   pending?: PendingAyah
   /** A modifier waiting for the verse that will consume it. */
   pendingModifier?: { reciter?: string; translation?: string | null; tafsir?: string | null } | null
+  /** The conversation state after this answer, for the next turn to start from. */
+  state?: RequestState
 }
 
 function bot(payload: BotMessage): Message {
@@ -692,7 +698,77 @@ function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
  * then a plain-text Quran search. Port of ChatFragment.respond().
  */
 export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer> {
-  const t = raw.trim()
+  const answer = await answerInner(raw, ctx)
+  // One owner for the carry rules: every answer leaves the conversation in a known state.
+  try {
+    return { ...answer, state: nextState(ctx.state ?? emptyRequest(), raw, ctx, answer) }
+  } catch {
+    return answer
+  }
+}
+
+/**
+ * The state a message leaves behind. A slot the message names is overwritten; every other
+ * slot is carried from the previous request. Two carries are refused because they would
+ * make the answer wrong: an ayah number into a different surah, and a tafsir edition into
+ * a request that asked for a translation (and the reverse).
+ */
+function nextState(prev: RequestState, raw: string, ctx: AnswerContext, answer: Answer): RequestState {
+  const p = parseIntent(raw, ctx.readers)
+  const rem = answer.remember ?? {}
+  const next: RequestState = { ...prev }
+
+  const namedSurah = rem.surah ?? p.surahNumber
+  const namedAyah = rem.ayah ?? p.ayahNumber
+  const surahChanged = namedSurah > 0 && namedSurah !== prev.surah
+
+  if (namedSurah > 0) next.surah = namedSurah
+  if (namedAyah > 0) next.ayah = namedAyah
+  // A surah card carries ayah 0 on purpose: after a whole surah there is no verse on screen.
+  if (rem.ayah === 0) next.ayah = 0
+  // Never an ayah number from one surah into another.
+  if (surahChanged && !namedAyah) next.ayah = 0
+
+  // Only a reader he typed counts here: every verse card reports the reader it played,
+  // and treating that as "named" made every verse look like a one-off.
+  if (p.reciterQuery) {
+    next.reciterName = p.reciterQuery
+    next.rewaya = p.rewayaQuery || ''
+    next.tilawa = p.tilawaQuery || ''
+    // His rule is the simple one: the reader stays in account until he names another.
+    // A reader named with one verse is not a one-off (the Android build carries it too).
+    next.oneOffReader = false
+  }
+
+  // The editions are exclusive: whichever the request named wins and clears the other.
+  const namedTranslation = rem.translation ?? p.translationId
+  if (namedTranslation) {
+    next.translation = namedTranslation
+    next.tafsir = null
+  }
+  if (p.tafsirId) {
+    next.tafsir = p.tafsirId
+    next.translation = null
+  }
+
+  if (next.reciterName) {
+    const base = reciterByName(next.reciterName, ctx.readers, next.surah || 0)
+    const variant = next.rewaya || next.tilawa
+    const pick = base ? ((variant ? variantFor(base, ctx.readers, variant) : null) ?? firstTilawa(base, ctx.readers)) : null
+    next.reciterId = pick?.id ?? ''
+  }
+  return next
+}
+
+async function answerInner(raw: string, ctx: AnswerContext): Promise<Answer> {
+  let t = raw.trim()
+
+  // «كمّل» is not a new request: it carries on with the surah and the reader in hand.
+  const st0 = ctx.state ?? null
+  if (st0 && st0.surah > 0 && /^(كمل|كملها|continue)(?=\s|$)/.test(C.normalize(t).trim())) {
+    const name = C.surah(st0.surah)?.name ?? ''
+    t = `شغل سورة ${name}${st0.reciterName ? ' بصوت ' + st0.reciterName : ''}`
+  }
 
   // He was asked which surah an ayah number belongs to. A short reply that names one
   // completes the request he already made; anything else drops the question.
@@ -769,6 +845,31 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   // «سورة الحجر» is the surah he named, even when the verse text carries another surah's
   // name («… خلقنا الإنسان …» read as سورة الإنسان). The explicit «سورة X» wins.
   if (explicitSurah > 0) p.surahNumber = explicitSurah
+  // The previous request is the context (his rule: «الطلب السابق يكون في الحساب»): a
+  // message only overwrites the slots it names. An ayah number with no surah belongs to
+  // the surah we are on, and a reader he did not re-name is still the reader.
+  const st = ctx.state ?? null
+  let carriedReaderId = ''
+  if (st) {
+    if (p.ayahNumber > 0 && p.surahNumber === 0 && st.surah > 0) p.surahNumber = st.surah
+    // A reader he pinned to one verse («الحجر ٢٦ بصوت ياسر») is a one-off: it does not
+    // follow him into a different surah. Any other reader carries.
+    const surahChanged = p.surahNumber > 0 && p.surahNumber !== st.surah
+    const dropOneOff = surahChanged && st.oneOffReader
+    if (!p.reciterQuery && st.reciterName && !dropOneOff) {
+      p.reciterQuery = st.reciterName
+      carriedReaderId = st.reciterId
+    }
+    // The surah branch falls back to the last reader it played; a dropped one-off reader
+    // must not come back through that door.
+    if (dropOneOff) {
+      ctx = {
+        ...ctx,
+        lastReciter: '',
+        state: { ...st, reciterName: '', reciterId: '', rewaya: '', tilawa: '', oneOffReader: false },
+      }
+    }
+  }
   const namesVerse = p.ayahNumber > 0 || p.surahNumber > 0
   // A modifier that was waiting for a verse applies to the first verse or surah that
   // arrives, and only where the message names nothing of its own: «الحصري» then «سورة
@@ -994,9 +1095,9 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   if (p.ayahNumber > 0 && p.surahNumber > 0) {
     if (wantsEdition(p)) return editionAnswer(p, p.surahNumber, p.ayahNumber)
     const variantWord = p.rewayaQuery || p.tilawaQuery
-    const base = reciterByName(t, ctx.readers, p.surahNumber)
+    const base = reciterByName(p.reciterQuery || t, ctx.readers, p.surahNumber)
     const variantPick = variantWord && base ? variantFor(base, ctx.readers, variantWord) : null
-    return verseOrMiss(p.surahNumber, p.ayahNumber, t, ctx, variantPick?.id)
+    return verseOrMiss(p.surahNumber, p.ayahNumber, t, ctx, variantPick?.id ?? (carriedReaderId || undefined))
   }
 
   if (p.surahNumber > 0) {

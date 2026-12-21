@@ -3,6 +3,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { arabic, stamp } from '../lib/arabic'
 import { COMMON_SURAHS, answerFor, answerForAyah, resolvePlay } from '../lib/answers'
 import type { Answer, AnswerContext, EditionAsk } from '../lib/answers'
+import { loadRequest, saveRequest } from '../lib/session'
+import type { RequestState } from '../lib/session'
 import * as C from '../lib/corpus'
 import { ayahFile } from '../lib/audioSources'
 import { fetchEdition, isRtl, labelOf } from '../lib/tafsir'
@@ -138,6 +140,9 @@ export function ChatScreen({
   const lastSurah = useRef(0)
   const lastAyah = useRef(0)
   const lastReciter = useRef('')
+  // One explicit record of the current request (reader, surah, ayah, rewaya, tilawa,
+  // editions). A new message starts from it and overwrites only what it names.
+  const request = useRef<RequestState>(loadRequest())
   const [panel, setPanel] = useState(false)
   const [pickedReciter, setPickedReciter] = useState(
     () => window.localStorage.getItem('rattel:lastReciter') ?? '',
@@ -169,6 +174,7 @@ export function ChatScreen({
       lastTranslation: lastTranslation.current,
       pendingModifier: pendingModifier.current,
       pendingAsks: pendingAsks.current,
+      state: request.current,
     }
   }, [])
 
@@ -185,6 +191,10 @@ export function ChatScreen({
       if (answer.remember && 'ayah' in answer.remember) lastAyah.current = answer.remember.ayah ?? 0
       if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
       if (answer.remember?.translation) lastTranslation.current = answer.remember.translation
+      if (answer.state) {
+        request.current = answer.state
+        saveRequest(answer.state)
+      }
       // A question holds the modifier; any other answer spends it. Nothing carries over
       // into a later, unrelated request.
       if (answer.pendingModifier) {
@@ -219,7 +229,18 @@ export function ChatScreen({
 
   /** A chip on an asking card: the ayah is already settled, so it is answered here. */
   const finishAyah = useCallback(
-    (surah: number, ayah: number, ask: EditionAsk) => applyAnswer(answerForAyah(ask, surah, ayah)),
+    (surah: number, ayah: number, ask: EditionAsk) => {
+      // A chip names the verse and the edition outright, so it is the new current request.
+      request.current = {
+        ...request.current,
+        surah,
+        ayah,
+        ...(ask.translationId ? { translation: ask.translationId, tafsir: null } : {}),
+        ...(ask.tafsirId ? { tafsir: ask.tafsirId, translation: null } : {}),
+      }
+      saveRequest(request.current)
+      applyAnswer(answerForAyah(ask, surah, ayah))
+    },
     [applyAnswer],
   )
 
