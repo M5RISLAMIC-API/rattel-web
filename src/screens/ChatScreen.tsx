@@ -1032,10 +1032,7 @@ export function ChatScreen({
             animate={{ y: 0, opacity: 1 }}
             exit={reduced ? { opacity: 0 } : { y: 14, opacity: 0 }}
             transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
-            onClick={() => {
-              const el = activeId ? cardEls.current.get(activeId) : null
-              el?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-            }}
+            onClick={() => onOpenFullPlayer()}
           >
             <Photo src={player.current.image} name={player.current.subtitle} size={36} className="pinned__art" />
             <div className="grow">
