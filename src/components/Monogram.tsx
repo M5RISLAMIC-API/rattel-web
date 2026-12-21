@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { avatarColor, initial } from '../lib/arabic'
 
 /** The letter avatar the app draws when a photo is missing: same colour, same circle. */
@@ -37,22 +38,46 @@ export function Photo({
   className?: string
   layoutId?: string
 }) {
-  if (!src) return <Monogram name={name} size={size} className={className} />
+  // The monogram is drawn underneath until the photo is actually decoded, and stays if
+  // it fails: an empty or broken frame while a 2 MB API image loads is what he saw.
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return <Monogram name={name} size={size} className={className} />
   return (
-    <img
-      src={src}
-      alt={name}
-      width={size}
-      height={size}
+    <span
       className={className}
-      loading="lazy"
-      decoding="async"
-      data-layout={layoutId}
-      style={{ objectFit: 'cover' }}
-      onError={(e) => {
-        const el = e.currentTarget
-        el.style.visibility = 'hidden'
+      style={{
+        position: 'relative',
+        display: 'inline-grid',
+        placeItems: 'center',
+        width: size,
+        height: size,
+        borderRadius: '50%',
+        overflow: 'hidden',
+        flex: 'none',
       }}
-    />
+    >
+      {!loaded ? <Monogram name={name} size={size} /> : null}
+      <img
+        src={src}
+        alt={name}
+        width={size}
+        height={size}
+        loading="lazy"
+        decoding="async"
+        data-layout={layoutId}
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          opacity: loaded ? 1 : 0,
+          transition: 'opacity 120ms ease',
+        }}
+      />
+    </span>
   )
 }

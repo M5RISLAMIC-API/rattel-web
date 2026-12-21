@@ -37,7 +37,12 @@
  */
 @font-face {
   font-family: 'Panorama Naskh';
-  src: url('../fonts/panorama-naskh-quran.otf') format('opentype');
+  /* woff2, subset to Arabic + the Latin the UI needs: 53 KB instead of a 287 KB otf.
+     font-display: block keeps the verse invisible for the short block period instead of
+     painting it in a fallback whose space advance is much wider — that fallback window
+     is what made the words look spread out on mobile data. */
+  src: url('/fonts/panorama-naskh-quran.woff2') format('woff2');
   font-weight: 400;
-  font-display: swap;
+  font-display: block;
+  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF, U+0020-007E, U+00AB, U+00BB, U+060C, U+061B, U+061F, U+2010-2026;
 }

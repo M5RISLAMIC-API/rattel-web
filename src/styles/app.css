@@ -367,7 +367,7 @@ input {
 }
 
 .card__quran {
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 21px;
   line-height: 1.85;
   padding: 6px 0;
@@ -1218,7 +1218,7 @@ input {
 
 .hero__ayah {
   margin-top: 10px;
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 21px;
   line-height: 1.85;
   color: var(--text);
@@ -1608,7 +1608,7 @@ input {
 }
 
 .ayah__text {
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 22px;
   line-height: 1.9;
   color: var(--text);
@@ -2020,7 +2020,7 @@ input {
 }
 
 .ayah-hero__text {
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 24px;
   line-height: 1.75;
   padding-top: 6px;
@@ -2894,7 +2894,7 @@ input {
 }
 
 .leaf__ayah {
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 21px;
   line-height: 2.05;
   color: var(--text);
@@ -3044,7 +3044,7 @@ input {
 }
 
 .verse-pick__text {
-  font-family: 'Panorama Naskh', 'Amiri', serif;
+  font-family: 'Panorama Naskh', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', 'Traditional Arabic', sans-serif;
   font-size: 18px;
   line-height: 1.95;
   color: var(--text);
