@@ -181,7 +181,8 @@ export function ChatScreen({
       setMessages((prev) => [...prev, ...answer.messages])
       setRobot((answer.robot as RobotState) ?? 'idle')
       if (answer.remember?.surah) lastSurah.current = answer.remember.surah
-      if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
+      // A surah card clears it: after a whole surah there is no verse in context.
+      if (answer.remember && 'ayah' in answer.remember) lastAyah.current = answer.remember.ayah ?? 0
       if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
       if (answer.remember?.translation) lastTranslation.current = answer.remember.translation
       // A question holds the modifier; any other answer spends it. Nothing carries over

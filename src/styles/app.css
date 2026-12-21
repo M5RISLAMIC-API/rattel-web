@@ -3293,12 +3293,10 @@ input {
   margin-bottom: 6px;
 }
 
-/* A long tafsir scrolls here: the verse above it never leaves the screen. */
+/* No inner scroll: the card grows and the page scrolls. A 220px cap hid three lines of
+   a French 2:255 behind a scrollbar with no affordance. */
 .card__edition-body {
   font-size: 15px;
   line-height: 1.9;
-  max-height: 220px;
-  overflow-y: auto;
   white-space: pre-wrap;
-  overscroll-behavior: contain;
 }

@@ -9,7 +9,7 @@ import type { BotMessage, Message, Suggestion } from './messages'
 import { phrase } from './normalizer'
 import { thumbById } from './images'
 import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, variantFor } from './resolver'
-import { DEFAULT_TAFSIR, labelOf } from './tafsir'
+import { DEFAULT_TAFSIR, DEFAULT_TRANSLATION, labelOf } from './tafsir'
 import type { AudioItem, Reciter, Sheikh, Track } from './types'
 
 /** An ayah number waiting for its surah, plus the edition the request named. */
@@ -750,6 +750,28 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
       ctx.readers.some((r) => nameWords(r).some((w) => (carried.get(w) ?? 0) <= 3 && flat.includes(w)))
     const reciterWord = explicit || exactName ? p.reciterQuery : ''
     if (!namesVerse && (languageWord || tafsirWord || reciterWord)) {
+      // A surah is held but no verse: ask which ayah of it, rather than failing on
+      // «فرنسي» right after a surah card.
+      if (ctx.lastSurah && !ctx.lastAyah && (languageWord || tafsirWord)) {
+        const surahName = C.surah(ctx.lastSurah)?.name ?? ''
+        const items = [1, 2, 3].map((n) => ({ label: `الآية ${arabic(n)}`, query: `${surahName} ${n}` }))
+        return {
+          pendingModifier: {
+            ...(ctx.pendingModifier ?? {}),
+            ...(languageWord ? { translation: languageWord } : {}),
+            ...(tafsirWord ? { tafsir: DEFAULT_TAFSIR } : {}),
+          },
+          messages: [
+            bot({
+              kind: 'chips',
+              line: `أي آية من ${surahName} تحب ${languageWord ? 'أترجمها' : 'أفسّرها'}؟`,
+              hint: 'اختار آية، أو اكتب رقمها.',
+              items,
+            }),
+          ],
+          robot: 'idle',
+        }
+      }
       if (!ctx.lastSurah || !ctx.lastAyah) {
         // Nothing to apply it to yet: the modifier waits, and the next verse or surah
         // consumes it. A newer one replaces it, and the question names what it holds.
@@ -923,6 +945,44 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
         robot: 'idle',
       }
     }
+    const editionAsk: EditionAsk = {
+      tafsirId: p.tafsirId,
+      // «مع الترجمة» names no language: the default translation is the answer, not a tafsir.
+      translationId: p.translationId ?? (p.wantsTranslation ? DEFAULT_TRANSLATION : null),
+      wantsTafsir: p.wantsTafsir,
+      wantsTranslation: p.wantsTranslation,
+    }
+    if (wantsEdition(editionAsk)) {
+      // A whole surah is 111 ayahs: the translation is delivered per ayah, not as one
+      // block, so the card says that and offers the first ayahs with it.
+      const label = editionAsk.translationId
+        ? labelOf(editionAsk.translationId)
+        : labelOf(editionAsk.tafsirId ?? DEFAULT_TAFSIR)
+      const first = [1, 2, 3].map((n) => ({
+        label: `الآية ${arabic(n)} مع ${editionAsk.translationId ? 'الترجمة' : 'التفسير'}`,
+        query: `${C.surah(p.surahNumber)?.name ?? ''} ${n}`,
+      }))
+      return {
+        messages: [
+          bot({
+            kind: 'play',
+            surah: p.surahNumber,
+            reciter: resolved?.reciter.name ?? reciter,
+            rewaya: variantQuery,
+            note: `${label} بيتحمّل آية آية، مش للسورة كلها. اختار آية من اللي تحت.`,
+          }),
+          bot({
+            kind: 'chips',
+            line: `آيات ${C.surah(p.surahNumber)?.name ?? ''} مع ${editionAsk.translationId ? 'الترجمة' : 'التفسير'}`,
+            hint: 'أو اكتب رقم الآية.',
+            items: first,
+          }),
+        ],
+        play: wantsPlay || p.play ? { queue: resolved?.queue ?? [], start: resolved?.start ?? 0 } : undefined,
+        remember: { surah: p.surahNumber, ayah: 0, reciter: resolved?.reciter.name },
+        robot: 'happy',
+      }
+    }
     return {
       messages: [
         bot({
@@ -936,7 +996,7 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
         }),
       ],
       play: wantsPlay || p.play ? { queue: resolved?.queue ?? [], start: resolved?.start ?? 0 } : undefined,
-      remember: { surah: p.surahNumber, reciter: resolved?.reciter.name },
+      remember: { surah: p.surahNumber, ayah: 0, reciter: resolved?.reciter.name },
       robot: 'happy',
     }
   }
