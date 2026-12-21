@@ -26,6 +26,12 @@ export type BotMessage =
       reciterId?: string
       note?: string
       confirm?: boolean
+      /** Set when the card is a range: the player runs from `ayah` to `to` in order. */
+      to?: number
+      /** The surah spans a range covers, in order (a juz can cross surahs). */
+      segments?: { surah: number; from: number; to: number }[]
+      /** The range named in his words, e.g. «الجزء ٣» or «الآيات ٥–١٢». */
+      label?: string
       /** A translation or tafsir shown under the Arabic verse, with its own attribution. */
       edition?: { id: string; kind: 'translation' | 'tafsir' }
     }

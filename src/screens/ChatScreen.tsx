@@ -356,6 +356,36 @@ export function ChatScreen({
     [play, player],
   )
 
+  /** A range card plays ayah after ayah from the queue the answer already built. */
+  const playRange = useCallback(
+    (spans: { surah: number; from: number; to: number }[], reciterQuery: string) => {
+      const list = cachedReaders()
+      const first = spans[0]
+      if (!first) return
+      const pick =
+        (reciterQuery ? reciterByName(reciterQuery, list, first.surah) : null) ??
+        list.find((r) => hasSurah(r, first.surah)) ??
+        list[0]
+      if (!pick) return
+      const chosen = firstTilawa(pick, list)
+      const tracks: Track[] = []
+      for (const span of spans) {
+        for (let n = span.from; n <= span.to; n++) {
+          const url = ayahFile(chosen.id, span.surah, n)
+          if (!url) break
+          tracks.push({
+            title: 'سورة ' + (C.surah(span.surah)?.name ?? '') + ' · الآية ' + arabic(n),
+            subtitle: chosen.name + (chosen.rewaya ? ' · ' + chosen.rewaya : ''),
+            url,
+            image: chosen.imgUrl,
+          })
+        }
+      }
+      if (tracks.length) player.playQueue(tracks, 0)
+    },
+    [player],
+  )
+
   const appendAyah = useCallback((surahNumber: number, ayahNumber: number) => {
     lastSurah.current = surahNumber
     lastAyah.current = ayahNumber
@@ -558,14 +588,31 @@ export function ChatScreen({
             {m.confirm ? <div className="card__line card__line--dim">لقيت أقرب آية لطلبك:</div> : null}
             <div className="card__quran">{entry.text}</div>
             <div className="card__ref">
-              سورة {surah.name} · الآية {arabic(m.ayah)}
+              {m.label
+                ? `${m.label} · سورة ${surah.name}`
+                : m.to
+                  ? `سورة ${surah.name} · الآيات ${arabic(m.ayah)}–${arabic(m.to)}`
+                  : `سورة ${surah.name} · الآية ${arabic(m.ayah)}`}
               {reader ? ` · ${reader}` : ''}
             </div>
-            <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} reciterId={m.reciterId} />
+            {m.to || m.segments ? null : (
+              <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} reciterId={m.reciterId} />
+            )}
             {m.edition ? (
               <EditionBlock id={m.edition.id} kind={m.edition.kind} surah={m.surah} ayah={m.ayah} />
             ) : null}
             <div className="card__actions">
+              {m.to || m.segments ? (
+                <button
+                  type="button"
+                  className="chip chip--gold"
+                  onClick={() =>
+                    playRange(m.segments ?? [{ surah: m.surah, from: m.ayah, to: m.to ?? m.ayah }], reader)
+                  }
+                >
+                  شغّل المدى
+                </button>
+              ) : null}
               <button type="button" className="chip" onClick={() => appendTafsir(m.surah, m.ayah)}>
                 تفسير
               </button>

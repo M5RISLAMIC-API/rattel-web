@@ -11,6 +11,8 @@ import { thumbById } from './images'
 import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, variantFor } from './resolver'
 import { DEFAULT_TAFSIR, DEFAULT_TRANSLATION, labelOf } from './tafsir'
 import type { AudioItem, Reciter, Sheikh, Track } from './types'
+import { HIZB, JUZ, RUB } from './bounds'
+import type { Bound } from './bounds'
 import { emptyRequest } from './session'
 import type { RequestState } from './session'
 
@@ -463,6 +465,348 @@ function verseCard(
   }
 }
 
+/** A stretch of ayahs inside one surah. */
+type Span = { surah: number; from: number; to: number }
+
+function latinOf(text: string): string {
+  let out = ''
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    out += c >= 0x0660 && c <= 0x0669 ? String(c - 0x0660) : ch
+  }
+  return out
+}
+
+const START_WORDS = ['اول السوره', 'بدايه السوره', 'اولها', 'البدايه', 'من الاول', 'اول السورة', 'بداية السورة']
+const MIDDLE_WORDS = ['نص السوره', 'نصف السوره', 'منتصف السوره', 'النص', 'المنتصف', 'نصف السورة', 'منتصف السورة', 'نصها', 'نصفها', 'لنصها', 'لمنتصفها']
+const END_WORDS = ['اخر السوره', 'لاخر السوره', 'الاخر', 'النهايه', 'لنهايه السوره', 'اخرها', 'آخر السورة', 'لآخر السورة']
+
+/** A boundary he named: an ayah number, a place in the surah, or a juz/hizb/rub. */
+type Boundary =
+  | { kind: 'ayah'; ayah: number }
+  | { kind: 'surah'; edge: 'start' | 'middle' | 'end' }
+  | { kind: 'part'; table: 'juz' | 'hizb' | 'rub'; n: number }
+  | { kind: 'ask'; why: string }
+
+function boundaryOf(words: string[], text: string, raw: string): Boundary | null {
+  const padded = ' ' + words.join(' ') + ' '
+  const has = (list: string[]) => list.some((w) => padded.includes(' ' + C.normalize(w) + ' '))
+
+  // «الجزء ٣», «الحزب ٥», «الربع ٢» — the number may sit before or after the word.
+  const part = /(الجزء|الجز|جزء|جز|الحزب|حزب|الربع|ربع)\s*(\d{1,3})|(\d{1,3})\s*(الجزء|الجز|جزء|جز|الحزب|حزب|الربع|ربع)/.exec(latinOf(text))
+  if (part) {
+    const word = (part[1] ?? part[4] ?? '').replace(/^ال/, '')
+    const n = Number(part[2] ?? part[3])
+    const table = word === 'جزء' ? 'juz' : word === 'حزب' ? 'hizb' : 'rub'
+    const size = table === 'juz' ? JUZ.length : table === 'hizb' ? HIZB.length : RUB.length
+    if (n >= 1 && n <= size) return { kind: 'part', table, n }
+    return { kind: 'ask', why: `${table === 'juz' ? 'الجزء' : table === 'hizb' ? 'الحزب' : 'الربع'} ${arabic(n)} مش موجود، عندنا من ١ لـ ${arabic(size)}.` }
+  }
+  if (has(['اول حزب', 'اول الحزب', 'الحزب الاول'])) return { kind: 'part', table: 'hizb', n: 1 }
+  if (has(['اول جزء', 'اول الجزء', 'الجزء الاول'])) return { kind: 'part', table: 'juz', n: 1 }
+  if (has(['اول ربع', 'اول الربع', 'الربع الاول'])) return { kind: 'part', table: 'rub', n: 1 }
+  // «ربع حزب» with no number is a quarter of which hizb: that is a question, not a guess.
+  if (has(['ربع حزب', 'ربع الحزب'])) return { kind: 'ask', why: 'ربع أي حزب؟ اكتب رقم الحزب أو رقم الربع.' }
+  if (has(END_WORDS)) return { kind: 'surah', edge: 'end' }
+  if (has(MIDDLE_WORDS)) return { kind: 'surah', edge: 'middle' }
+  if (has(START_WORDS)) return { kind: 'surah', edge: 'start' }
+  const digits = /\d{1,3}/.exec(latinOf(raw))
+  if (digits) return { kind: 'ayah', ayah: Number(digits[0]) }
+  return null
+}
+
+/**
+ * The ayah he quoted, for a range end written as text («من الآية ولقد خلقنا الإنسان … إلى
+ * الآية …»). The surah in hand narrows it; two different verses that fit equally are a
+ * question, not a pick.
+ */
+function ayahByText(text: string, surah: number): { surah: number; ayah: number } | { ask: string; items?: { label: string; query: string }[] } | null {
+  const drop = new Set(['من', 'الى', 'إلى', 'حتى', 'الايه', 'الآية', 'ايه', 'آية', 'ل', 'سوره', 'سورة', 'السورة', 'بصوت', 'و'])
+  // «سورة الحجر» in the sentence names the surah, it is not words of the verse.
+  for (let n = 1; n <= 114; n++) {
+    for (const w of C.normalize(C.surah(n)?.name ?? '').split(' ')) if (w) drop.add(w)
+  }
+  const clean = C.normalize(stripRequestWords(text, []))
+    .split(' ')
+    .filter((w) => w && !drop.has(w))
+    .join(' ')
+  const words = C.normalize(clean).split(' ').filter((w) => w.length >= 2)
+  if (words.length < 2) return null
+  const query = words.join(' ')
+  const local = surah > 0 ? C.ayahs(surah).filter((a) => C.normalize(a.text).includes(query)) : []
+  if (local.length === 1) return { surah, ayah: local[0].number }
+  if (local.length > 1) {
+    return {
+      ask: `الكلمات دي تنفع لأكتر من آية في سورة ${C.surah(surah)?.name ?? ''}. أنهي واحدة؟`,
+      items: local.slice(0, 3).map((a) => ({
+        label: `الآية ${arabic(a.number)}`,
+        query: `سورة ${C.surah(surah)?.name ?? ''} الآية ${a.number}`,
+      })),
+    }
+  }
+  const inSurah = surah > 0 ? C.search(query, 40).filter((h) => h.surah === surah) : []
+  const hits = inSurah.length ? inSurah : C.search(query, 6)
+  const list = hits.length ? hits : C.searchNear(query, 6).filter((n) => n.coverage >= 0.999).map((n) => n.entry)
+  if (!list.length) return { ask: `مش لاقي آية بالكلمات دي: «${clean.trim()}».` }
+  if (list.length > 1) {
+    const first = list[0]
+    const home = surah > 0 ? list.find((h) => h.surah === surah) : undefined
+    if (home) return { surah, ayah: home.number }
+    const rival = list.find((h) => h.surah !== first.surah || h.number !== first.number)
+    if (rival) {
+      return {
+        ask: `الكلمات دي تنفع لأكتر من آية («${C.surah(first.surah)?.name ?? ''} ${arabic(first.number)}» و«${C.surah(rival.surah)?.name ?? ''} ${arabic(rival.number)}»). أنهي واحدة؟`,
+        items: list.slice(0, 3).map((h) => ({
+          label: `${C.surah(h.surah)?.name ?? ''} ${arabic(h.number)}`,
+          query: `سورة ${C.surah(h.surah)?.name ?? ''} الآية ${h.number}`,
+        })),
+      }
+    }
+  }
+  return { surah: list[0].surah, ayah: list[0].number }
+}
+
+function spanOfPart(table: 'juz' | 'hizb' | 'rub', n: number): [Bound, Bound] {
+  const list = table === 'juz' ? JUZ : table === 'hizb' ? HIZB : RUB
+  return list[n - 1]
+}
+
+function pointOf(boundary: Boundary, surah: number, side: 'start' | 'end'): Bound | 'ask' {
+  if (boundary.kind === 'ayah') return [surah, boundary.ayah]
+  if (boundary.kind === 'ask') return 'ask'
+  if (boundary.kind === 'part') {
+    const [start, end] = spanOfPart(boundary.table, boundary.n)
+    return side === 'start' ? start : end
+  }
+  const total = C.surah(surah)?.ayahs ?? 0
+  const ayah = boundary.edge === 'start' ? 1 : boundary.edge === 'end' ? total : Math.max(1, Math.ceil(total / 2))
+  return [surah, ayah]
+}
+
+/** Every surah stretch between two points, in order. A juz can cross surahs. */
+function spansBetween(from: Bound, to: Bound): Span[] {
+  const out: Span[] = []
+  if (to[0] < from[0] || (to[0] === from[0] && to[1] < from[1])) return out
+  if (from[0] === to[0]) return [{ surah: from[0], from: from[1], to: to[1] }]
+  for (let s = from[0]; s <= to[0]; s++) {
+    const total = C.surah(s)?.ayahs ?? 0
+    const start = s === from[0] ? from[1] : 1
+    const end = s === to[0] ? to[1] : total
+    if (start <= end) out.push({ surah: s, from: start, to: end })
+  }
+  return out
+}
+
+/**
+ * The range he asked for, from ayah numbers or from the words he uses for the shape of
+ * the surah: «من الآية ٥ لآخر السورة», «الجزء ٣», «أول حزب», «نص السورة».
+ * A marker that cannot be pinned down is a question, never a guess.
+ */
+function parseRange(text: string, surah: number): { spans: Span[]; label: string } | { ask: string; items?: { label: string; query: string }[] } | null {
+  const words = C.normalize(text).split(' ').filter(Boolean)
+  const raw = text
+  if (surah === 0) {
+    // Read the surah out of the sentence itself, one word at a time: «سورة الحجر من …».
+    for (const w of words) {
+      if (w.length < 3) continue
+      const hit = C.searchSurahs(w)[0]
+      if (hit) {
+        surah = hit.number
+        break
+      }
+    }
+  }
+  // The separator decides whether this is a range at all: «٢٠ إلى ٣٠», «٢٠-٣٠», «لآخر السورة».
+  const sep = /(?:إلى|الى|حتى|ـ|-|–|—|:)/.test(latinOf(text))
+  const hasShape = words.some((w) => START_WORDS.concat(MIDDLE_WORDS, END_WORDS).some((m) => C.normalize(m).includes(w) && w.length > 2))
+  // normalize turns «ء» into a space, so «الجزء» arrives as «الجز»: match the stem.
+  const partWord = /(الجز|جز|الحزب|حزب|الربع|ربع)/.test(C.normalize(text).replace(/\s+/g, ''))
+  if (!sep && !partWord && !hasShape) return null
+
+  // Split on the separator so each side is one boundary.
+  const halves = latinOf(text).split(/(?:\s+إلى\s+|\s+الى\s+|\s+حتى\s+|\s*-\s*|\s+–\s+|\s+—\s+|\s*:\s*)/)
+  const leftText = halves.length > 1 ? halves[0] : ''
+  const rightText = halves.length > 1 ? halves[halves.length - 1] : ''
+  const left = halves.length > 1 ? boundaryOf(C.normalize(leftText).split(' '), leftText, leftText) : null
+  const right = halves.length > 1 ? boundaryOf(C.normalize(rightText).split(' '), rightText, rightText) : null
+
+  // One or both ends written as the verse's own words.
+  if (halves.length > 1) {
+    const textEnds: (Bound | { ask: string; items?: { label: string; query: string }[] } | null)[] = []
+    for (const side of [leftText, rightText]) {
+      const b = boundaryOf(C.normalize(side).split(' '), side, side)
+      if (b && b.kind === 'ayah') {
+        textEnds.push([surah, b.ayah])
+      } else if (b && b.kind === 'part') {
+        const [start, end] = spanOfPart(b.table, b.n)
+        textEnds.push(side === leftText ? start : end)
+      } else {
+        const byText = ayahByText(side, surah)
+        textEnds.push(byText && 'ask' in byText ? byText : byText ? ([byText.surah, byText.ayah] as Bound) : null)
+      }
+    }
+    const [startEnd, finishEnd] = textEnds
+    if (startEnd && finishEnd && !('ask' in startEnd) && !('ask' in finishEnd)) {
+      const spans = spansBetween(startEnd, finishEnd)
+      if (!spans.length) return { ask: 'المدى ده مقلوب: النهاية قبل البداية.' }
+      const label =
+        spans.length === 1
+          ? `الآيات ${arabic(spans[0].from)}–${arabic(spans[0].to)}`
+          : `من سورة ${C.surah(spans[0].surah)?.name ?? ''} ${arabic(spans[0].from)} إلى سورة ${C.surah(spans[spans.length - 1].surah)?.name ?? ''} ${arabic(spans[spans.length - 1].to)}`
+      return { spans, label }
+    }
+    const bad = startEnd && 'ask' in startEnd ? startEnd : finishEnd && 'ask' in finishEnd ? finishEnd : null
+    if (bad) return bad
+  }
+
+  const edges: ('start' | 'middle' | 'end')[] = []
+  for (const [edge, list] of [
+    ['start', START_WORDS],
+    ['middle', MIDDLE_WORDS],
+    ['end', END_WORDS],
+  ] as const) {
+    if (list.some((w) => (' ' + words.join(' ') + ' ').includes(' ' + C.normalize(w) + ' '))) edges.push(edge)
+  }
+  if (edges.length >= 2 && surah > 0) {
+    const total = C.surah(surah)?.ayahs ?? 0
+    const at = (edge: 'start' | 'middle' | 'end') =>
+      edge === 'start' ? 1 : edge === 'end' ? total : Math.max(1, Math.ceil(total / 2))
+    const from = at(edges[0])
+    const to = at(edges[1])
+    const spans = spansBetween([surah, from], [surah, to])
+    if (spans.length) return { spans, label: `الآيات ${arabic(spans[0].from)}–${arabic(spans[spans.length - 1].to)}` }
+  }
+
+  const edgeOnly = boundaryOf(words, text, raw)
+  if (!left && !right && edgeOnly && edgeOnly.kind === 'surah') {
+    const digits = /\d{1,3}/.exec(latinOf(text))
+    if (digits) {
+      const n = Number(digits[0])
+      const from = edgeOnly.edge === 'start' ? [surah, 1] : [surah, n]
+      const to = edgeOnly.edge === 'start' ? [surah, n] : edgeOnly.edge === 'end' ? [surah, C.surah(surah)?.ayahs ?? n] : [surah, Math.max(1, Math.ceil((C.surah(surah)?.ayahs ?? n) / 2))]
+      const spans = spansBetween(from as Bound, to as Bound)
+      if (!spans.length) return { ask: 'المدى ده مقلوب: النهاية قبل البداية.' }
+      const label = `الآيات ${arabic(spans[0].from)}–${arabic(spans[spans.length - 1].to)}`
+      return { spans, label }
+    }
+  }
+
+  if (left && right) {
+    const from = pointOf(left, surah, 'start')
+    const to = pointOf(right, surah, 'end')
+    if (from === 'ask' || to === 'ask') {
+      const bad = left.kind === 'ask' ? left : right.kind === 'ask' ? right : null
+      return { ask: bad && bad.kind === 'ask' ? bad.why : 'مش فاهم المدى.' }
+    }
+    const spans = spansBetween(from, to)
+    if (!spans.length) return { ask: 'المدى ده مقلوب: النهاية قبل البداية.' }
+    const label =
+      spans.length === 1
+        ? `الآيات ${arabic(spans[0].from)}–${arabic(spans[0].to)}`
+        : `من سورة ${C.surah(spans[0].surah)?.name ?? ''} ${arabic(spans[0].from)} إلى سورة ${C.surah(spans[spans.length - 1].surah)?.name ?? ''} ${arabic(spans[spans.length - 1].to)}`
+    return { spans, label }
+  }
+
+  // One boundary on its own: a juz/hizb/rub is itself a range.
+  const single = boundaryOf(words, text, raw)
+  if (single && single.kind === 'part') {
+    const [start, end] = spanOfPart(single.table, single.n)
+    const spans = spansBetween(start, end)
+    if (!spans.length) return { ask: 'مش قادر أحدد المدى ده.' }
+    const name = single.table === 'juz' ? 'الجزء' : single.table === 'hizb' ? 'الحزب' : 'الربع'
+    const label =
+      spans.length === 1
+        ? `${name} ${arabic(single.n)} · الآيات ${arabic(spans[0].from)}–${arabic(spans[0].to)}`
+        : `${name} ${arabic(single.n)} · من سورة ${C.surah(spans[0].surah)?.name ?? ''} ${arabic(spans[0].from)} إلى سورة ${C.surah(spans[spans.length - 1].surah)?.name ?? ''} ${arabic(spans[spans.length - 1].to)}`
+    return { spans, label }
+  }
+  if (single && single.kind === 'ask') return { ask: single.why }
+  // «نص السورة» or «آخر السورة» on its own does not say where it starts or stops.
+  if (single && single.kind === 'surah' && surah === 0) {
+    return { ask: 'أي سورة؟ اكتب اسم السورة مع المدى.' }
+  }
+  if (single && single.kind === 'surah') {
+    return {
+      ask:
+        single.edge === 'end'
+          ? 'من فين لآخر السورة؟ اكتب البداية، مثال: «من الآية ٥ لآخر السورة».'
+          : single.edge === 'middle'
+            ? 'النص من فين لفين؟ مثال: «من أول السورة لنصها».'
+            : 'من أول السورة لفين؟ اكتب النهاية.',
+    }
+  }
+  return null
+}
+
+/** The ways to name a range, offered as chips where he builds one. */
+function RANGE_WAYS(surah: number): { label: string; query: string }[] {
+  const name = surah > 0 ? C.surah(surah)?.name ?? '' : ''
+  const lead = name ? `سورة ${name} ` : ''
+  return [
+    { label: 'من ٢٠ إلى ٣٠', query: `${lead}من ٢٠ إلى ٣٠`.trim() },
+    { label: 'لآخر السورة', query: `${lead}من الآية ٥ لآخر السورة`.trim() },
+    { label: 'نص السورة', query: `${lead}من أول السورة لنصها`.trim() },
+    { label: 'الجزء ٣٠', query: 'الجزء ٣٠' },
+    { label: 'أول حزب', query: 'أول حزب' },
+    { label: 'ربع ١', query: 'الربع ١' },
+  ]
+}
+
+/** The range card: one ayah card that starts a queue running the spans in order. */
+function rangeAnswer(spans: Span[], label: string, request: string, ctx: AnswerContext): Answer {
+  const named = C.normalize(request).includes('بصوت') || C.normalize(request).includes('صوت')
+  const reciter =
+    (named ? reciterByName(request, ctx.readers, spans[0].surah) ?? reciterByName(request, ctx.readers) : null) ??
+    (ctx.state?.reciterName ? reciterByName(ctx.state.reciterName, ctx.readers, spans[0].surah) : null) ??
+    (ctx.lastReciter ? reciterByName(ctx.lastReciter, ctx.readers, spans[0].surah) : null) ??
+    (!named ? reciterByName(request, ctx.readers, spans[0].surah) : null) ??
+    ctx.readers.find((r) => r.name === C.normalize('محمد صديق المنشاوي')) ??
+    ctx.readers.find((r) => r.fullSurah) ??
+    ctx.readers[0] ??
+    null
+  const chosen = reciter ? firstTilawa(reciter, ctx.readers) : null
+  const tracks: Track[] = []
+  let stopped = ''
+  if (chosen) {
+    for (const span of spans) {
+      for (let n = span.from; n <= span.to; n++) {
+        const url = ayahFile(chosen.id, span.surah, n)
+        if (!url) {
+          stopped = `${chosen.name} مالوش تسجيل آية-بآية، فوقفنا عند ${C.surah(span.surah)?.name ?? ''} ${arabic(n - 1)}.`
+          break
+        }
+        tracks.push({
+          title: 'سورة ' + (C.surah(span.surah)?.name ?? '') + ' · الآية ' + arabic(n),
+          subtitle: chosen.name + (chosen.rewaya ? ' · ' + chosen.rewaya : ''),
+          url,
+          image: thumbById(chosen.id) ?? chosen.imgUrl,
+        })
+      }
+      if (stopped) break
+    }
+  }
+  const note = !chosen ? 'مفيش قارئ متاح للتشغيل دلوقتي.' : stopped || undefined
+  const first = spans[0]
+  return {
+    messages: [
+      bot({
+        kind: 'ayah',
+        surah: first.surah,
+        ayah: first.from,
+        to: spans.length === 1 ? first.to : undefined,
+        segments: spans,
+        label,
+        reciter: chosen?.name,
+        reciterId: chosen?.id,
+        note,
+      }),
+    ],
+    play: tracks.length ? { queue: tracks, start: 0 } : undefined,
+    remember: { surah: first.surah, ayah: first.from, reciter: chosen?.name },
+    robot: 'happy',
+  }
+}
+
 /**
  * An ayah he named, with the reciter he named. A name the app cannot place is a
  * question, never a silent substitution.
@@ -811,6 +1155,11 @@ async function answerInner(raw: string, ctx: AnswerContext): Promise<Answer> {
   if (wantsNext && ctx.lastAyah > 0 && ctx.lastSurah > 0) {
     return { messages: ayahMessages(ctx.lastSurah, ctx.lastAyah + 1), robot: 'happy' }
   }
+  const wantsPrev =
+    C.normalize(t).includes('السابقه') || C.normalize(t).includes('اللي قبل') || C.normalize(t).includes('السابق')
+  if (wantsPrev && ctx.lastAyah > 1 && ctx.lastSurah > 0) {
+    return { messages: ayahMessages(ctx.lastSurah, ctx.lastAyah - 1), robot: 'happy' }
+  }
 
   const video = videoIntent(t)
   if (video) return videoAnswer(video, t, ctx)
@@ -819,6 +1168,43 @@ async function answerInner(raw: string, ctx: AnswerContext): Promise<Answer> {
   // another surah's name («… خلقنا الإنسان …» must not open سورة الإنسان), and even
   // though that surah word is exactly what stops looksQuoted from firing.
   const explicitSurah = explicitSurahIn(t)
+
+  // «مدى» with nothing else: offer the ways to build one instead of searching for a word.
+  if (/^(مدي|مدى|نطاق|من ايه لايه|من آية لآية|ايات من كذا لكذا)$/.test(C.normalize(t).trim())) {
+    return {
+      messages: [
+        bot({
+          kind: 'chips',
+          line: 'المدى إزاي؟ اختار طريقة أو اكتبها:',
+          hint: 'مثال: «سورة الحجر من ٢٠ إلى ٣٠» أو «الجزء ٣٠» أو «من الآية ولقد خلقنا الإنسان لآخر السورة».',
+          items: RANGE_WAYS(ctx.state?.surah ?? 0),
+        }),
+      ],
+      robot: 'idle',
+    }
+  }
+
+  // A range comes before the verse paths: «من الآية ولقد خلقنا الإنسان إلى الآية …» is a
+  // range whose ends are quoted text, not a verse to play on its own.
+  {
+    const rangeSurah = explicitSurah || (ctx.state?.surah ?? 0)
+    const early = parseRange(t, rangeSurah)
+    if (early && 'spans' in early) return rangeAnswer(early.spans, early.label, t, ctx)
+    if (early && 'ask' in early) {
+      return {
+        messages: [
+          bot({
+            kind: 'chips',
+            line: early.ask,
+            hint: 'أو اختار من اللي تحت.',
+            items: early.items ?? RANGE_WAYS(rangeSurah),
+          }),
+        ],
+        remember: rangeSurah > 0 ? { surah: rangeSurah, ayah: ctx.state?.ayah ?? 0 } : undefined,
+        robot: 'idle',
+      }
+    }
+  }
   if (explicitSurah > 0) {
     const scoped = quoteInSurah(t, explicitSurah, ctx)
     if (scoped) return scoped
