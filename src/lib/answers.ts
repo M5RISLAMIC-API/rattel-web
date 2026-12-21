@@ -841,6 +841,14 @@ async function answerInner(raw: string, ctx: AnswerContext): Promise<Answer> {
     // surah, not a reader whose name happens to contain «يوسف».
     const messageFlat = C.normalize(t).replace(/\s+/g, '')
     if (surahFlat && reciterFlat.includes(surahFlat) && messageFlat !== surahFlat) p.surahNumber = 0
+    // «ياسر الدوسري» on its own opened سورة الإسراء: the fuzzy surah match scored a word of
+    // the reader's own name. When every word of the message is part of the reader's name,
+    // the message names a reader and no surah.
+    const bare = C.normalize(t)
+      .split(' ')
+      .filter((w) => w && w !== 'بصوت' && w !== 'سوره' && w !== 'سورة' && w !== 'سور')
+    const nameWords = new Set(reciterFlat ? C.normalize(p.reciterQuery).split(' ').filter(Boolean) : [])
+    if (bare.length && nameWords.size && bare.every((w) => nameWords.has(w))) p.surahNumber = 0
   }
   // «سورة الحجر» is the surah he named, even when the verse text carries another surah's
   // name («… خلقنا الإنسان …» read as سورة الإنسان). The explicit «سورة X» wins.
@@ -1202,7 +1210,15 @@ async function answerInner(raw: string, ctx: AnswerContext): Promise<Answer> {
   // Ayah by text: the reciter's name and the verbs come off first, then the
   // verse index is searched, and the answer names the surah and the ayah.
   const searchable = stripRequestWords(t, ctx.readers)
-  const hits = C.search(searchable.length >= 2 ? searchable : t, 3)
+  const query = searchable.length >= 2 ? searchable : t
+  // «قلوبهم وجلا» missed «وَقُلُوبُهُمۡ وَجِلَةٌ»: the corpus writes the ta-marbuta, he wrote
+  // an alef. One retry with the last letter of every word dropped finds it.
+  const trimmed = query
+    .split(' ')
+    .map((w) => w.replace(/[اهة]$/, ''))
+    .join(' ')
+  let hits = C.search(query, 3)
+  if (!hits.length && trimmed && trimmed !== query) hits = C.search(trimmed, 3)
   if (hits.length) {
     const picked = hits.slice(0, 2)
     return {
