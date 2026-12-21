@@ -5,6 +5,7 @@ import { COMMON_SURAHS, answerFor, answerForAyah, resolvePlay } from '../lib/ans
 import type { Answer, AnswerContext, EditionAsk } from '../lib/answers'
 import * as C from '../lib/corpus'
 import { ayahFile } from '../lib/audioSources'
+import { fetchEdition, isRtl, labelOf } from '../lib/tafsir'
 import { nextId } from '../lib/messages'
 import { loadThread, saveThread } from '../lib/chatStore'
 import { read } from '../lib/storage'
@@ -47,6 +48,52 @@ const GREETING: Message = {
   sub: 'جرّب: «سورة الكهف بصوت ياسر الدوسري» أو «آية الكرسي» أو «شغّل إذاعة»',
 }
 
+/**
+ * The translation or tafsir under the verse, with its own name on it. The Arabic verse
+ * stays above it and keeps the Quran font, the reader line and the play control; a long
+ * tafsir scrolls inside its own box so it can never push the verse out of view.
+ */
+function EditionBlock({
+  id,
+  kind,
+  surah,
+  ayah,
+}: {
+  id: string
+  kind: 'translation' | 'tafsir'
+  surah: number
+  ayah: number
+}) {
+  const [text, setText] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    setText('')
+    setFailed(false)
+    void fetchEdition(id, surah, ayah)
+      .then((value) => {
+        if (alive) setText(value)
+      })
+      .catch(() => {
+        if (alive) setFailed(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [id, surah, ayah])
+  const rtl = isRtl(id)
+  return (
+    <div className="card__edition">
+      <div className="card__edition-head">
+        {kind === 'translation' ? 'الترجمة' : 'التفسير'} · {labelOf(id)}
+      </div>
+      <div className="card__edition-body" dir={rtl ? 'rtl' : 'ltr'} style={{ textAlign: rtl ? 'start' : 'start' }}>
+        {failed ? 'مش قادر أجيب النص ده دلوقتي.' : text || '…'}
+      </div>
+    </div>
+  )
+}
+
 export function ChatScreen({
   onOpenVideo,
   onOpenFullPlayer,
@@ -72,6 +119,8 @@ export function ChatScreen({
   const [input, setInput] = useState('')
   const [robot, setRobot] = useState<RobotState>('idle')
   const [readers, setReaders] = useState<Reciter[]>(cachedReaders())
+  // The language he last asked a translation in, so «فرنسي» can follow «انجليزي».
+  const lastTranslation = useRef<string | null>(null)
 
   const lastSurah = useRef(0)
   const lastAyah = useRef(0)
@@ -104,6 +153,7 @@ export function ChatScreen({
       lastSurah: lastSurah.current,
       lastAyah: lastAyah.current,
       lastReciter: lastReciter.current,
+      lastTranslation: lastTranslation.current,
     }
   }, [])
 
@@ -118,6 +168,7 @@ export function ChatScreen({
       if (answer.remember?.surah) lastSurah.current = answer.remember.surah
       if (answer.remember?.ayah) lastAyah.current = answer.remember.ayah
       if (answer.remember?.reciter) lastReciter.current = answer.remember.reciter
+      if (answer.remember?.translation) lastTranslation.current = answer.remember.translation
       if (answer.play && answer.play.queue.length) player.playQueue(answer.play.queue, answer.play.start)
       if (answer.open) {
         onOpenAyah(answer.open.surah, answer.open.ayah, {
@@ -435,6 +486,9 @@ export function ChatScreen({
               {reader ? ` · ${reader}` : ''}
             </div>
             <AyahBar surah={m.surah} ayah={m.ayah} reciterName={reader} />
+            {m.edition ? (
+              <EditionBlock id={m.edition.id} kind={m.edition.kind} surah={m.surah} ayah={m.ayah} />
+            ) : null}
             <div className="card__actions">
               <button type="button" className="chip" onClick={() => appendTafsir(m.surah, m.ayah)}>
                 تفسير

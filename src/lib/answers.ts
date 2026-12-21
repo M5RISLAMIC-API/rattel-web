@@ -8,8 +8,8 @@ import { nextId } from './messages'
 import type { BotMessage, Message, Suggestion } from './messages'
 import { phrase } from './normalizer'
 import { thumbById } from './images'
-import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, tilawaFor } from './resolver'
-import { DEFAULT_TAFSIR, labelOf } from './tafsir'
+import { ayahPhrase, firstTilawa, hasSurah, reciterByName, stripPrefix, surahIn, variantFor } from './resolver'
+import { DEFAULT_TAFSIR } from './tafsir'
 import type { AudioItem, Reciter, Sheikh, Track } from './types'
 
 /** An ayah number waiting for its surah, plus the edition the request named. */
@@ -27,6 +27,8 @@ export type AnswerContext = {
   lastSurah: number
   lastAyah: number
   lastReciter: string
+  /** The translation language he last asked for, so «فرنسي» can follow «انجليزي». */
+  lastTranslation?: string | null
   /** Set while the last answer asked which surah an ayah number belongs to. */
   pending?: PendingAyah | null
 }
@@ -36,7 +38,7 @@ export type Answer = {
   /** Set when the request also asks to start playing right away. */
   play?: { queue: Track[]; start: number }
   /** Remembered so «الآية التالية» and «تفسير» work on the next turn. */
-  remember?: { surah?: number; ayah?: number; reciter?: string }
+  remember?: { surah?: number; ayah?: number; reciter?: string; translation?: string | null }
   robot?: 'idle' | 'happy' | 'notfound'
   /** Open the ayah page on the edition the request named. */
   open?: { surah: number; ayah: number; tafsir?: string | null; translation?: string | null }
@@ -77,7 +79,7 @@ export function resolvePlay(
   if (!readers.length) return null
   const base = reciterQuery ? reciterByName(reciterQuery, readers, surahNumber) : null
   const pick = base ?? readers.find((r) => hasSurah(r, surahNumber)) ?? readers[0]
-  const chosen = (rewaya ? tilawaFor(pick, readers, rewaya) : null) ?? firstTilawa(pick, readers)
+  const chosen = (rewaya ? variantFor(pick, readers, rewaya) : null) ?? firstTilawa(pick, readers)
   // A reciter's folder does not always hold all 114. Starting the queue at its
   // first entry would play a different surah than the one he asked for.
   if (!hasSurah(chosen, surahNumber)) return { reciter: chosen, queue: [], start: 0, missing: true }
@@ -276,27 +278,31 @@ function wantsEdition(ask: EditionAsk): boolean {
  * language and edition are carried through untouched: dropping them here was the bug.
  */
 function editionAnswer(ask: EditionAsk, surah: number, ayah: number): Answer {
-  const surahName = C.surah(surah)?.name ?? ''
   if (ask.tafsirId || ask.translationId) {
-    const label = ask.translationId
-      ? 'الترجمة · ' + labelOf(ask.translationId)
-      : labelOf(ask.tafsirId ?? DEFAULT_TAFSIR)
+    // The verse first, in the Quran font, then the edition under it with its own name:
+    // a translation or a tafsir on its own is not the answer he asked for.
+    const edition = ask.translationId
+      ? { id: ask.translationId, kind: 'translation' as const }
+      : { id: ask.tafsirId ?? DEFAULT_TAFSIR, kind: 'tafsir' as const }
     return {
       messages: [
-        bot({
-          kind: 'text',
-          lines: [{ text: `${label} · الآية ${arabic(ayah)} من سورة ${surahName}`, variant: 'body' }],
-        }),
+        bot({ kind: 'ayah', surah, ayah, edition }),
       ],
       open: { surah, ayah, tafsir: ask.tafsirId, translation: ask.translationId },
-      remember: { surah, ayah },
+      remember: { surah, ayah, translation: ask.translationId },
       robot: 'happy',
     }
   }
   if (ask.wantsTranslation) {
     return { messages: [bot({ kind: 'ask-translation', surah, ayah })], remember: { surah, ayah }, robot: 'idle' }
   }
-  return { messages: [bot({ kind: 'ask-tafsir', surah, ayah })], remember: { surah, ayah }, robot: 'idle' }
+  // Tafsir with no edition named: the Arabic verse with the app's own tafsir under it,
+  // not a question and not a link. The other tafsirs stay one chip away.
+  return {
+    messages: [bot({ kind: 'ayah', surah, ayah, edition: { id: DEFAULT_TAFSIR, kind: 'tafsir' } })],
+    remember: { surah, ayah },
+    robot: 'happy',
+  }
 }
 
 /** The surahs offered when an ayah number arrives without one. */
@@ -438,11 +444,63 @@ function looksQuoted(text: string): boolean {
  * per word is still that verse; anything looser is offered as text to choose from,
  * because playing a verse he did not ask for is worse than saying it is not there.
  */
+/**
+ * Drops the verse of the previous turn when his own words do not carry it. AyahRoute.kt
+ * does this with a full ranking; the rule that matters here is that a phrase search may
+ * not answer with the verse it answered with a moment ago unless that verse really
+ * contains what he typed — «ان الله مع الصابرين» kept returning الرعد ٢٩.
+ */
+function dropRepeated<T extends { surah: number; number: number; text: string }>(list: T[], text: string, ctx: AnswerContext): T[] {
+  if (!ctx.lastSurah || !ctx.lastAyah || list.length < 2) return list
+  const tokens = C.normalize(text)
+    .split(' ')
+    .filter((word) => word.length >= 3)
+  if (!tokens.length) return list
+  const longest = tokens.slice().sort((a, b) => b.length - a.length)[0]
+  return list.filter((item) => {
+    const repeated = item.surah === ctx.lastSurah && item.number === ctx.lastAyah
+    return !repeated || C.normalize(item.text).includes(longest)
+  })
+}
+
+/**
+ * The last pass, ported from AyahRoute.kt: compare with every alef removed.
+ *
+ * The Uthmani text writes a superscript alef where people type a full one, and
+ * normalize() drops it, so «الصابرين» is indexed as «الصبرين» and an exact search for
+ * what he typed finds nothing. Only the alef-stripped forms are compared here, and this
+ * runs only after both exact searches failed, so it cannot loosen a working match.
+ */
+function alefInsensitive(text: string): ReturnType<typeof C.search> {
+  const wanted = C.normalize(text)
+    .split(' ')
+    .filter((word) => word.length >= 4)
+    .map((word) => word.replace(/ا/g, ''))
+    .filter((word) => word.length >= 3)
+  if (!wanted.length) return []
+  const scored: { entry: ReturnType<typeof C.search>[number]; score: number }[] = []
+  for (let n = 1; n <= 114; n++) {
+    for (const entry of C.ayahs(n)) {
+      const body = C.normalize(entry.text).replace(/ا/g, '')
+      const carried = wanted.filter((word) => body.includes(word)).length
+      if (carried) scored.push({ entry, score: carried })
+    }
+  }
+  if (!scored.length) return []
+  const best = Math.max(...scored.map((item) => item.score))
+  // One shared word is not a verse: «حاجة حلوة» must not invent one.
+  if (best < 2) return []
+  return scored
+    .filter((item) => item.score === best)
+    .slice(0, 6)
+    .map((item) => item.entry)
+}
+
 function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
   const searchable = stripRequestWords(text, ctx.readers)
   const query = searchable.length >= 2 ? searchable : text
 
-  const exact = C.search(query, 3)
+  const exact = dropRepeated(C.search(query, 3), text, ctx)
   if (exact.length) {
     const picked = exact.slice(0, 2)
     return {
@@ -452,9 +510,28 @@ function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
     }
   }
 
-  const near = C.searchNear(query, 3)
+  const alef = dropRepeated(alefInsensitive(query), text, ctx)
+  if (alef.length) {
+    const first = alef[0]
+    return {
+      messages: ayahMessages(first.surah, first.number),
+      remember: { surah: first.surah, ayah: first.number },
+      robot: 'happy',
+    }
+  }
+
+  const near = dropRepeated(
+    C.searchNear(query, 3).map((item) => ({
+      surah: item.entry.surah,
+      number: item.entry.number,
+      text: item.entry.text,
+      item,
+    })),
+    text,
+    ctx,
+  )
   if (!near.length) return null
-  const best = near[0]
+  const best = near[0].item
   if (best.coverage >= 0.999) {
     const reciter = reciterByName(text, ctx.readers, best.entry.surah)
     const chosen = reciter ? firstTilawa(reciter, ctx.readers) : null
@@ -481,7 +558,7 @@ function quoteAnswer(text: string, ctx: AnswerContext): Answer | null {
     messages: [
       bot({
         kind: 'verse-choice',
-        items: near.map((item) => ({ surah: item.entry.surah, ayah: item.entry.number })),
+        items: near.map((item) => ({ surah: item.item.entry.surah, ayah: item.item.entry.number })),
       }),
     ],
     robot: 'idle',
@@ -547,14 +624,107 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
   }
 
   const p = parseIntent(t, ctx.readers)
+  // A surah word that only exists inside the reader's own name is not a surah: «محمد صديق
+  // المنشاوي» opened سورة محمد because «محمد» was read as surah 47. The reader span wins.
+  if (p.surahNumber > 0 && p.reciterQuery) {
+    const reciterFlat = C.normalize(p.reciterQuery).replace(/\s+/g, '')
+    const surahFlat = C.normalize(C.surah(p.surahNumber)?.name ?? '').replace(/\s+/g, '')
+    if (surahFlat && reciterFlat.includes(surahFlat)) p.surahNumber = 0
+  }
   const namesVerse = p.ayahNumber > 0 || p.surahNumber > 0
 
   // «تفسير» on its own means the ayah he was just reading. A verse he names wins over
   // that: a specific request executes, an unspecified one is a question.
   if (t.includes('تفسير') && !namesVerse && ctx.lastAyah > 0 && ctx.lastSurah > 0) {
+    // The verse he was just reading, with the tafsir under it — not a link card.
     return {
-      messages: [bot({ kind: 'tafsir', surah: ctx.lastSurah, ayah: ctx.lastAyah })],
+      messages: [
+        bot({
+          kind: 'ayah',
+          surah: ctx.lastSurah,
+          ayah: ctx.lastAyah,
+          edition: { id: DEFAULT_TAFSIR, kind: 'tafsir' },
+        }),
+      ],
+      remember: { surah: ctx.lastSurah, ayah: ctx.lastAyah },
       robot: 'happy',
+    }
+  }
+
+  // What the conversation is on. Port of the app's FollowUp.resolve, and it runs before
+  // the surah and tafsir branches: a message that names no verse of its own changes one
+  // thing about the verse we are already on. The language is read before the reader,
+  // because «بالتركي» is a language and not a reader called التركي.
+  {
+    const squash = (value: string) => C.normalize(value).replace(/\s+/g, '')
+    const languageWord = p.translationId ?? (p.wantsTranslation ? ctx.lastTranslation ?? null : null)
+    const tafsirWord = p.wantsTafsir
+    // A reader is only taken from an explicit «بصوت X» or from his whole name as typed:
+    // a fuzzy single word («حلوة») once resolved to a reader called مختار الحاج.
+    const explicit = C.normalize(t).includes('بصوت')
+    // His whole message is the reader's name, or his name sits inside it: «الحصري» is
+    // enough, «حلوة» is not.
+    // A reader counts when a run of at least four letters of his name is in the message
+    // as typed. «الحصري» and «عبد الباسط مرتّل» qualify; «حلوة» shares three letters with
+    // مختار الحاج and must not.
+    const flat = squash(t)
+    // Resolver.kt's test: a reader is identified by a distinctive word of his own name —
+    // not a word shared by many readers — and that word has to be in the message. «حلوة»
+    // is not a word of any reader's name, so nothing matches and the answer is the question.
+    const nameWords = (r: (typeof ctx.readers)[number]) =>
+      C.normalize(r.name)
+        .split(' ')
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 4)
+    // Counted over distinct names: a reader with ten recordings is still one person.
+    const carried = new Map<string, number>()
+    const seenNames = new Set<string>()
+    for (const r of ctx.readers) {
+      const key = C.normalize(r.name)
+      if (seenNames.has(key)) continue
+      seenNames.add(key)
+      for (const w of nameWords(r)) carried.set(w, (carried.get(w) ?? 0) + 1)
+    }
+    const exactName =
+      Boolean(p.reciterQuery) &&
+      ctx.readers.some((r) => nameWords(r).some((w) => (carried.get(w) ?? 0) <= 3 && flat.includes(w)))
+    const reciterWord = explicit || exactName ? p.reciterQuery : ''
+    if (!namesVerse && (languageWord || tafsirWord || reciterWord)) {
+      if (!ctx.lastSurah || !ctx.lastAyah) {
+        return {
+          messages: [
+            bot({
+              kind: 'text',
+              lines: [
+                {
+                  text: reciterWord
+                    ? `${reciterWord} — أي آية أو سورة تحبها؟`
+                    : 'قولي الآية الأول، وأنا أطبّق الطلب ده عليها على طول.',
+                  variant: 'body',
+                },
+                {
+                  text: 'مثال: «آية الكرسي بصوت المنشاوي»، وبعدها «الحصري» أو «فرنسي» أو «التفسير».',
+                  variant: 'mute',
+                },
+              ],
+            }),
+          ],
+          robot: 'idle',
+        }
+      }
+      if (languageWord) {
+        return editionAnswer(
+          { tafsirId: null, translationId: languageWord, wantsTafsir: false, wantsTranslation: true },
+          ctx.lastSurah,
+          ctx.lastAyah,
+        )
+      }
+      if (reciterWord) return verseOrMiss(ctx.lastSurah, ctx.lastAyah, reciterWord, ctx)
+      return editionAnswer(
+        { tafsirId: DEFAULT_TAFSIR, translationId: null, wantsTafsir: true, wantsTranslation: false },
+        ctx.lastSurah,
+        ctx.lastAyah,
+      )
     }
   }
 
@@ -598,9 +768,12 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
     }
     const named = reciterByName(t, ctx.readers, p.surahNumber)?.name ?? ''
     const reciter = p.reciterQuery || named || ctx.lastReciter
-    const resolved = resolvePlay(p.surahNumber, reciter, p.rewayaQuery, ctx.readers)
-    const hasRewaya =
-      !p.rewayaQuery || !resolved || !tilawaFor(resolved.reciter, ctx.readers, p.rewayaQuery)
+    // A named rewaya or tilawa both pick the recording: «ورش» and «مرتّل» are not
+    // interchangeable with the reader's default file.
+    const variantQuery = p.rewayaQuery || p.tilawaQuery
+    const resolved = resolvePlay(p.surahNumber, reciter, variantQuery, ctx.readers)
+    const hasVariant =
+      !variantQuery || Boolean(resolved && variantFor(resolved.reciter, ctx.readers, variantQuery))
     if (resolved?.missing) {
       const surahName = C.surah(p.surahNumber)?.name ?? ''
       const alt = ctx.readers.find((r) => hasSurah(r, p.surahNumber) && r.id !== resolved.reciter.id)
@@ -629,8 +802,10 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
           kind: 'play',
           surah: p.surahNumber,
           reciter: resolved?.reciter.name ?? reciter,
-          rewaya: p.rewayaQuery,
-          note: hasRewaya ? undefined : 'لا تتوفر رواية ' + p.rewayaQuery + ' عند ' + reciter + '، اختر رواية أخرى.',
+          rewaya: variantQuery,
+          note: hasVariant
+            ? undefined
+            : 'مفيش تسجيل ب' + variantQuery + ' عند ' + reciter + '، اختار رواية أو تلاوة تانية.',
         }),
       ],
       play: wantsPlay || p.play ? { queue: resolved?.queue ?? [], start: resolved?.start ?? 0 } : undefined,

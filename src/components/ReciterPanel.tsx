@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { arabic } from '../lib/arabic'
 import * as C from '../lib/corpus'
+import { phrase } from '../lib/normalizer'
 import { thumbById } from '../lib/images'
 import { cachedReaders } from '../lib/library'
 import { resolvePlay } from '../lib/answers'
@@ -32,13 +33,23 @@ export function ReciterPanel({
   const [openId, setOpenId] = useState('')
   const readers = cachedReaders()
 
+  /**
+   * The filter compares in the match space, not raw text: the listings are closed up
+   * («عبدالباسط عبدالصمد»), so «عبد الباسط» with a space, or the same name with other
+   * harakat or an alef variant, has to find it. Both sides lose harakat, tatweel and
+   * whitespace and fold أ إ آ ٱ → ا, ى ي ئ → ي, ة → ه before the comparison.
+   */
   const list = useMemo(() => {
     const seen = new Set<string>()
-    const q = query.trim()
+    const squash = (value: string) => phrase(value).replace(/\s+/g, '')
+    const q = squash(query)
     return readers.filter((r: Reciter) => {
       const key = r.id.split('/')[0]
       if (seen.has(key)) return false
-      if (q && !r.name.includes(q)) return false
+      if (q) {
+        const fields = [r.name, r.englishName, r.country, r.rewaya, r.tilawa]
+        if (!fields.some((field) => squash(field ?? '').includes(q))) return false
+      }
       seen.add(key)
       return true
     })
@@ -88,6 +99,7 @@ export function ReciterPanel({
           </div>
 
           <div className="rpanel__list scroll">
+            {!list.length ? <div className="empty">مفيش قارئ بالاسم ده</div> : null}
             {list.map((r) => {
               const key = r.id.split('/')[0]
               const isOpen = openId === key

@@ -225,7 +225,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return
       }
       // A surah route that answers 404 means this reciter has no recording of it.
-      const surahRoute = current.url.startsWith('/audio/')
+      const surahRoute = current.url.startsWith('/audio/') || current.url.includes('/Qari/')
       setMeta((m) => ({
         ...m,
         failed: true,

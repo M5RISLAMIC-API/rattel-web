@@ -15,7 +15,10 @@ import { IconPause, IconPlay } from './Icons'
 import { Photo } from './Monogram'
 import { Seek } from './Seek'
 
-/** The reciters whose per-ayah files we can point at with certainty. */
+/**
+ * The exact recordings whose per-ayah files we can point at with certainty. Keyed by
+ * the whole reader id: one entry per rewaya and tilawa, not one per reader name.
+ */
 export const PICKABLE = VERIFIED_KEYS
 
 /**
@@ -79,7 +82,7 @@ export function AyahBar({
   const seen = new Set<string>()
   const list = readers.filter((r: Reciter) => {
     const key = r.id.split('/')[0]
-    if (!PICKABLE.includes(key) || seen.has(key)) return false
+    if (!PICKABLE.includes(r.id) || seen.has(key)) return false
     seen.add(key)
     return true
   })

@@ -9,7 +9,16 @@ export type Suggestion = { label: string; query: string }
 export type BotMessage =
   | { kind: 'text'; lines: Line[] }
   | { kind: 'greeting'; title: string; sub: string }
-  | { kind: 'ayah'; surah: number; ayah: number; reciter?: string; note?: string; confirm?: boolean }
+  | {
+      kind: 'ayah'
+      surah: number
+      ayah: number
+      reciter?: string
+      note?: string
+      confirm?: boolean
+      /** A translation or tafsir shown under the Arabic verse, with its own attribution. */
+      edition?: { id: string; kind: 'translation' | 'tafsir' }
+    }
   | { kind: 'tafsir'; surah: number; ayah: number }
   // A request for a translation or a tafsir that did not name one: the card asks,
   // with the app's own choices, instead of picking a default for him.

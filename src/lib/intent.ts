@@ -25,6 +25,8 @@ export type Parsed = {
   ayahNumber: number
   reciterQuery: string
   rewayaQuery: string
+  /** A named tilawa («مرتّل», «مجوّد», «معلّم»), separate from the rewaya. */
+  tilawaQuery: string
   radio: boolean
   confidence: number
   candidates: string[]
@@ -91,7 +93,7 @@ const TRANSLATION_NAMES: [string[], string][] = [
   [['اندونيسي', 'indonesian'], 'id.indonesian'],
   [['تركي', 'turkish'], 'tr.diyanet'],
   [['اسباني', 'spanish'], 'es.cortes'],
-  [['اردو', 'urdu'], 'ur.jalandhry'],
+  [['بالأوردو', 'بالاوردو', 'أوردو', 'اوردو', 'اردو', 'بالاردو', 'urdu'], 'ur.jalandhry'],
   [['بنغالي', 'bengali'], 'bn.bengali'],
 ]
 
@@ -167,9 +169,38 @@ function bestSurah(tokenList: string[]): SurahHit | null {
   return best
 }
 
-function bestReciter(tokenList: string[], readers: Reciter[], exclude: [number, number] | null): ReciterHit | null {
+function bestReciter(
+  tokenList: string[],
+  rawTokens: string[],
+  readers: Reciter[],
+  exclude: [number, number] | null,
+): ReciterHit | null {
   const entries = reciterForms(readers)
   if (!entries.length) return null
+  // A single word carried by many readers identifies nobody: «عبد» sits in dozens of
+  // listings, and matching it picked a different reader than the one he named.
+  // A word that is a surah's name is the surah, not a given name: «يوسف» in «سورة يوسف»
+  // picked كامل يوسف البهتيمي, and «محمد» turned «محمد صديق المنشاوي» into سورة محمد.
+  const surahWords = new Set<string>()
+  for (const entry of surahForms()) {
+    for (const form of entry.forms) {
+      const flat = C.normalize(form).replace(/\s+/g, '')
+      if (flat.length >= 3) surahWords.add(flat)
+    }
+  }
+  const names = new Set(readers.map((r) => C.normalize(r.name)))
+  const common = new Set<string>()
+  for (const token of tokenList) {
+    if (token.length < 3) continue
+    let hits = 0
+    for (const name of names) {
+      if (name.replace(/\s+/g, '').includes(token)) {
+        hits += 1
+        if (hits > 6) break
+      }
+    }
+    if (hits > 6) common.add(token)
+  }
   let best: ReciterHit | null = null
   for (let start = 0; start < tokenList.length; start++) {
     if (exclude && start >= exclude[0] && start < exclude[0] + exclude[1]) continue
@@ -177,7 +208,13 @@ function bestReciter(tokenList: string[], readers: Reciter[], exclude: [number, 
       if (exclude && start < exclude[0] + exclude[1] && start + length > exclude[0]) continue
       const spanTokens = tokenList.slice(start, start + length)
       if (spanTokens.every((t) => STOP_WORDS.has(t))) continue
-      const span = spanTokens.join(' ')
+      if (length === 1 && common.has(spanTokens[0])) continue
+      if (length === 1 && surahWords.has(C.normalize(spanTokens[0]).replace(/\s+/g, ''))) continue
+      // Names are matched on the words as he typed them. The stripped tokens drop the
+      // article and a leading «ب», which is right for a sentence and wrong for a name:
+      // «الباسط» became «اسط» and «عبد الباسط» could no longer be found in
+      // «عبدالباسط عبدالصمد». The raw words keep it whole.
+      const span = (rawTokens.length === tokenList.length ? rawTokens.slice(start, start + length) : spanTokens).join(' ')
       for (const entry of entries) {
         for (const form of entry.forms) {
           const score = Fuzzy.score(span, form)
@@ -210,6 +247,16 @@ function candidatesFor(tokenList: string[], readers: Reciter[]): string[] {
 function rewayaOf(phr: string): string {
   const known = ['حفص', 'ورش', 'قالون', 'شعبه', 'الدوري', 'البزي', 'قنبل', 'خلف', 'السوسي']
   for (const r of known) if (phr.includes(phrase(r))) return r
+  return ''
+}
+
+/**
+ * The tilawa he named, if he named one. «بصوت عبد الباسط مرتّل» and «عبد الباسط مجوّد»
+ * are two different recordings by the same reader, and the recording is what he asked for.
+ */
+function tilawaOf(phr: string): string {
+  const known = ['مرتل', 'مجود', 'معلم']
+  for (const t of known) if (phr.includes(phrase(t))) return t
   return ''
 }
 
@@ -295,11 +342,13 @@ export function parseIntent(raw: string, readers: Reciter[]): Parsed {
     }
   }
 
-  const reciterHit = bestReciter(tokenList, readers, surahSpan)
+  const reciterHit = bestReciter(tokenList, phrase(cleaned).split(' ').filter(Boolean), readers, surahSpan)
   const reciterScore = reciterHit?.score ?? 0
 
   // Whole words only: «الدوسري» must not match the play verb «دوس».
-  const hasWord = (v: string) => padded.includes(' ' + phrase(v) + ' ')
+  // A word with the article on it («الإذاعة» → «اذاعه») has to match too: the padded
+  // phrase keeps the «ال», so «شغل الإذاعة» found no radio word at all.
+  const hasWord = (v: string) => padded.includes(' ' + phrase(v) + ' ') || tokenList.includes(phrase(v))
   const play = PLAY_VERBS.some(hasWord)
   const radio = RADIO_WORDS.some(hasWord)
   const wantsTafsir =
@@ -342,6 +391,7 @@ export function parseIntent(raw: string, readers: Reciter[]): Parsed {
     ayahNumber,
     reciterQuery: reciterHit?.entry.reciter.name ?? '',
     rewayaQuery: rewayaOf(phr),
+    tilawaQuery: tilawaOf(phr),
     radio,
     confidence,
     candidates: confidence >= 0.6 ? [] : candidatesFor(tokenList, readers),

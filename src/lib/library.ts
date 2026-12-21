@@ -25,6 +25,46 @@ export function cachedRadios(): RadioStation[] {
   return radios
 }
 
+function dedupeById<T extends { id: string }>(list: T[]): T[] {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const item of list) {
+    const key = item.id.trim()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
+/**
+ * One row per reader name, for the lists that show people.
+ *
+ * The full reader list holds every recording a name has — عبد الباسط مرتّل and
+ * عبد الباسط مجوّد are two entries, not two people. Resolution needs them all;
+ * a list of names shows the one we would play by default.
+ */
+export function readersForDisplay(list: Reciter[] = readers): Reciter[] {
+  const rank = (r: Reciter) =>
+    r.tilawa.includes('مرتل') && r.rewaya.includes('حفص') ? 0 : r.tilawa.includes('مرتل') ? 1 : 2
+  const best = new Map<string, Reciter>()
+  for (const r of list) {
+    const key = r.name.trim()
+    const current = best.get(key)
+    if (!current || rank(r) < rank(current)) best.set(key, r)
+  }
+  const seen = new Set<string>()
+  const out: Reciter[] = []
+  for (const r of list) {
+    const key = r.name.trim()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    const pick = best.get(key)
+    if (pick) out.push(pick)
+  }
+  return out
+}
+
 function dedupeByName<T extends { name: string }>(list: T[]): T[] {
   const seen = new Set<string>()
   const out: T[] = []
@@ -37,22 +77,31 @@ function dedupeByName<T extends { name: string }>(list: T[]): T[] {
   return out
 }
 
-/** Readers from the bundled snapshot immediately, then the live list. */
+/** Readers from the last good list and the bundled snapshot immediately, then live. */
 export async function ensureReaders(force = false): Promise<Reciter[]> {
   if (readers.length && !force) return readers
   if (!readersLoading) {
+    // Paint what we already have before any request: the last list the API gave us,
+    // then the bundled snapshot. The refresh runs behind it.
+    if (!readers.length) {
+      const cached = Api.cachedBody('/reader')
+      if (cached) {
+        const saved = Api.parseReadersBody(cached)
+        if (saved.length) readers = dedupeById(saved)
+      }
+    }
     readersLoading = (async () => {
       const local = await Api.readersLocal().catch(() => [] as Reciter[])
-      if (local.length) readers = dedupeByName(local)
+      if (local.length) readers = dedupeById(Api.mergeById(readers, local, (r) => r.id))
       try {
         const live = await Api.readers(force)
         if (live.length) {
           // merge by id: a shorter or older answer never drops a reciter we know
-          readers = dedupeByName(Api.mergeById(readers, live, (r) => r.id))
+          readers = dedupeById(Api.mergeById(readers, live, (r) => r.id))
           invalidateReciters()
         }
       } catch {
-        /* the snapshot stands in */
+        /* the cached list and the snapshot stand in: a stale list beats a blank screen */
       }
       return readers
     })()

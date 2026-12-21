@@ -3278,3 +3278,27 @@ input {
 .page-overlay__panel .reader {
   padding-bottom: 28px;
 }
+
+/* ---- translation / tafsir under the verse ---- */
+
+.card__edition {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+}
+
+.card__edition-head {
+  font-size: 12px;
+  color: var(--text-mute);
+  margin-bottom: 6px;
+}
+
+/* A long tafsir scrolls here: the verse above it never leaves the screen. */
+.card__edition-body {
+  font-size: 15px;
+  line-height: 1.9;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overscroll-behavior: contain;
+}

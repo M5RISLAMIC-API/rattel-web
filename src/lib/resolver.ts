@@ -37,6 +37,37 @@ export function reciterByName(query: string, readers: Reciter[], preferSurah?: n
   const q = C.normalize(query).trim()
   if (q.length < 2) return null
   let best: Reciter | null = null
+  // Which query tokens are too common to identify anyone on their own. Counted over
+  // distinct names, not entries: a reader with ten recordings is still one person, and
+  // «باسط» identifies him while «عبد» identifies nobody.
+  // A word that is a surah's name is the surah, never a reader's given name: «سورة يوسف»
+  // was resolving to كامل يوسف البهتيمي because his name carries «يوسف».
+  const surahWords = new Set<string>()
+  for (const entry of surahForms()) {
+    for (const form of entry.forms) {
+      const flat = C.normalize(form).replace(/\s+/g, '')
+      if (flat.length >= 3) surahWords.add(flat)
+    }
+  }
+  const names = new Set<string>()
+  for (const r of readers) {
+    names.add(C.normalize(r.name) + '\u0000' + C.normalize(r.englishName))
+  }
+  const common = new Set<string>()
+  for (const raw of q.split(' ')) {
+    const token = stripPrefix(raw)
+    if (token.length < 3) continue
+    let hits = 0
+    for (const pair of names) {
+      const cut = pair.indexOf('\u0000')
+      if (pair.slice(0, cut).includes(token) || pair.slice(cut + 1).includes(token)) {
+        hits += 1
+        if (hits > 6) break
+      }
+    }
+    if (hits > 6) common.add(token)
+  }
+
   let bestScore = 0
   let bestLength = 0
   let bestFits = false
@@ -48,7 +79,12 @@ export function reciterByName(query: string, readers: Reciter[], preferSurah?: n
     let tokenScore = 0
     for (const raw of q.split(' ')) {
       const token = stripPrefix(raw)
-      if (token.length >= 3 && (name.includes(token) || english.includes(token))) {
+      // A shared first name is not an identification: «عبد» sits in dozens of listings
+      // and «يوسف» in many, so a reader whose name merely contains it is not a match.
+      // Only a token few readers carry («الباسط», «الحصري») counts.
+      if (token.length < 3 || common.has(token)) continue
+      if (surahWords.has(C.normalize(token).replace(/\s+/g, ''))) continue
+      if (name.includes(token) || english.includes(token)) {
         tokenScore = Math.max(tokenScore, 2 + Math.floor(token.length / 10))
       }
     }
@@ -194,10 +230,41 @@ export function tilawaFor(reciter: Reciter, readers: Reciter[], rewaya: string):
   return readers.find((r) => C.normalize(r.name) === name && phrase(r.rewaya).includes(wanted)) ?? null
 }
 
-/** The first available tilawa variant for a reciter, used when none is named. */
+/**
+ * The variant of a reciter that carries a named rewaya *or* tilawa, or null when he has
+ * none. «مرتّل» and «مجوّد» are different recordings of the same reader, so a named
+ * tilawa has to be matched as strictly as a named rewaya.
+ */
+export function variantFor(reciter: Reciter, readers: Reciter[], query: string): Reciter | null {
+  if (!query) return null
+  const name = C.normalize(reciter.name)
+  const wanted = phrase(query)
+  if (!wanted) return null
+  return (
+    readers.find(
+      (r) =>
+        C.normalize(r.name) === name &&
+        (phrase(r.rewaya).includes(wanted) || phrase(r.tilawa).includes(wanted)),
+    ) ?? null
+  )
+}
+
+/**
+ * The variant of a reciter to play when none was named. A full reader id already names
+ * its own tilawa, and that entry is the one he asked for: swapping it for the first
+ * entry of that name is how a مرتّل request ended up playing مجوّد.
+ */
 export function firstTilawa(reciter: Reciter, readers: Reciter[]): Reciter {
   const name = C.normalize(reciter.name)
-  return readers.find((r) => C.normalize(r.name) === name && r.tilawa) ?? reciter
+  const same = readers.filter((r) => C.normalize(r.name) === name)
+  if (!same.length) return reciter
+  // With no tilawa and no rewaya named, the default is the murattal in حفص — that is
+  // what «بصوت فلان» means. A named one was already matched before this runs.
+  return (
+    same.find((r) => phrase(r.tilawa).includes('مرتل') && phrase(r.rewaya).includes('حفص')) ??
+    same.find((r) => phrase(r.tilawa).includes('مرتل')) ??
+    same[0]
+  )
 }
 
 export function matchesReciter(text: string, reciter: Reciter): boolean {

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { arabic } from '../lib/arabic'
 import * as C from '../lib/corpus'
-import { ensureReaders, lastUpdateLabel, originLabel } from '../lib/library'
+import * as Api from '../lib/api'
+import { ensureReaders, lastUpdateLabel, originLabel, readersForDisplay } from '../lib/library'
 import { thumbById } from '../lib/images'
 import { playAyahWith } from '../lib/play'
 import type { Reciter } from '../lib/types'
@@ -42,7 +43,7 @@ export function HomeAlt({
 
   useEffect(() => {
     void C.loadCorpus().then(() => setAyah(C.randomAyah()))
-    void ensureReaders().then((list) => setReciters(list.slice(0, 6)))
+    void ensureReaders().then((list) => setReciters(readersForDisplay(list).slice(0, 6)))
   }, [])
 
   const surahName = ayah ? C.surah(ayah.surah)?.name ?? '' : ''
@@ -54,10 +55,14 @@ export function HomeAlt({
   const listen = () => {
     if (!ayah) return
     if (playAyahWith(player, ayah.surah, ayah.number, reciterName)) return
+    // No per-ayah set: his own surah recording, built from the full reader id.
+    const pick = reciters.find((r) => r.name === reciterName) ?? reciters[0]
+    if (!pick) return
     player.playTrack({
       title: 'سورة ' + surahName + ' · الآية ' + arabic(ayah.number),
-      subtitle: reciterName,
-      url: `/audio/${reciterName}`,
+      subtitle: pick.name,
+      url: Api.audioPath(pick.id, ayah.surah),
+      image: pick.imgUrl,
     })
   }
 

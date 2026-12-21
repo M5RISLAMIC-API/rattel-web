@@ -103,18 +103,30 @@ function order(): string[] {
   return [active, ...shuffle(ORIGINS.filter((o) => o !== active))]
 }
 
+/** How long to wait between attempts when the worker answers 5xx. */
+const RETRY_DELAYS = [300, 900, 1800]
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 /** One GET, failing over across origins until one answers. */
 export async function get(path: string): Promise<string> {
   if (path.startsWith('http')) return (await fetchText(path)).body
   let last: unknown = null
-  for (const o of order()) {
-    try {
-      const res = await fetchText(o + path)
-      active = o
-      lastError = ''
-      return res.body
-    } catch (e) {
-      last = e
+  // The big list routes answer 503 «error code: 1102» in bursts while a single item
+  // route answers at once, so a failed pass is retried before it is called a failure.
+  for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+    if (attempt > 0) await wait(RETRY_DELAYS[attempt - 1])
+    for (const o of order()) {
+      try {
+        const res = await fetchText(o + path)
+        active = o
+        lastError = ''
+        return res.body
+      } catch (e) {
+        last = e
+      }
     }
   }
   lastError = last instanceof Error ? last.message : 'network'
@@ -142,28 +154,50 @@ export async function getCached(path: string, force = false): Promise<string> {
   const etag = meta?.etag || null
   let last: unknown = null
 
-  for (const o of order()) {
-    try {
-      const res = await fetchText(o + path, etag)
-      active = o
-      lastError = ''
-      if (res.status === 304 && cached && cached.length > 2) {
-        writeJson(metaKey, { etag: res.etag || etag || '', at: Date.now() })
-        return cached
+  for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+    if (attempt > 0) await wait(RETRY_DELAYS[attempt - 1])
+    for (const o of order()) {
+      try {
+        const res = await fetchText(o + path, etag)
+        active = o
+        lastError = ''
+        if (res.status === 304 && cached && cached.length > 2) {
+          writeJson(metaKey, { etag: res.etag || etag || '', at: Date.now() })
+          return cached
+        }
+        if (res.body) {
+          write(key, res.body)
+          writeJson(metaKey, { etag: res.etag, at: Date.now() })
+          return res.body
+        }
+      } catch (e) {
+        last = e
       }
-      if (res.body) {
-        write(key, res.body)
-        writeJson(metaKey, { etag: res.etag, at: Date.now() })
-        return res.body
-      }
-    } catch (e) {
-      last = e
     }
   }
 
   if (cached && cached.length > 2) return cached
   lastError = last instanceof Error ? last.message : 'network'
   throw new ApiError(lastError)
+}
+
+/**
+ * The last good body for a path, read straight from localStorage with no request.
+ * A cold start shows the list it already had while the refresh runs, and keeps it if
+ * the refresh fails: a stale list beats a blank screen.
+ */
+export function cachedBody(path: string): string | null {
+  const body = read('api:' + hashCode(path))
+  return body && body.length > 2 ? body : null
+}
+
+/** Parse a stored /reader body, for painting the cached list before any request. */
+export function parseReadersBody(body: string): Reciter[] {
+  try {
+    return parseReaders(JSON.parse(body))
+  } catch {
+    return []
+  }
 }
 
 /** When a cached path was last confirmed by the server, for the «آخر تحديث» line. */
@@ -401,12 +435,28 @@ export async function speakers(path: string): Promise<Speaker[]> {
   return out
 }
 
-/** The /audio route takes the reciter's short key, not the full id (which 404s). */
+/** The short key of a reader id: the part before the rewaya and the tilawa. */
 export function audioKey(reciterId: string): string {
   return reciterId.split('/')[0]
 }
 
+/**
+ * The path of one reader's surah recording.
+ *
+ * A reader id carries three segments — `Abdulbasitabdulsamad/hafs-an-asim/murattal`,
+ * `Mahmoudalhosary/warsh-an-nafi/murattal` — the key, the rewaya and the tilawa. The
+ * /Qari route takes the whole id and resolves it to that exact recording. Sending the
+ * short key alone makes the server fall back to that reader's default recording, which
+ * is a different rewaya or tilawa: a مرتّل request played مجوّد, a ورش request played
+ * حفص. Every surah URL is built here, so this is the one place that has to be right.
+ */
 export function audioPath(reciterId: string, surahNumber: number): string {
+  const id = reciterId.trim().replace(/^\/+|\/+$/g, '')
+  return `/Qari/${id}/${surahNumber}`
+}
+
+/** The old short-key route: the same reader's default recording, used only as a fallback. */
+export function legacyAudioPath(reciterId: string, surahNumber: number): string {
   return `/audio/${audioKey(reciterId)}/${surahNumber}`
 }
 

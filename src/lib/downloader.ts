@@ -41,7 +41,12 @@ export function entryFor(url: string): DownloadEntry {
 
 function fileNameFor(title: string, url: string): string {
   const clean = (title || 'rattel').replace(/[\\/:*?"<>|]/g, ' ').trim() || 'rattel'
-  const isAudio = /\.(mp3|m4a|ogg)$/i.test(url) || url.includes('/audio/') || url.includes('everyayah') || url.includes('mp3quran')
+  const isAudio =
+    /\.(mp3|m4a|ogg)$/i.test(url) ||
+    url.includes('/audio/') ||
+    url.includes('/Qari/') ||
+    url.includes('everyayah') ||
+    url.includes('mp3quran')
   return clean + (isAudio ? '.mp3' : '.mp4')
 }
 

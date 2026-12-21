@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { arabic } from '../lib/arabic'
 import * as C from '../lib/corpus'
-import { ensureRadios, ensureReaders, ensureSheikhs, lastUpdateLabel, originLabel } from '../lib/library'
+import { ensureRadios, ensureReaders, ensureSheikhs, lastUpdateLabel, originLabel, readersForDisplay } from '../lib/library'
 import { thumbById, thumbByUrl } from '../lib/images'
 import type { RadioStation, Reciter, Sheikh } from '../lib/types'
 import { VoiceSheet } from '../components/VoiceSheet'
@@ -48,7 +48,7 @@ export function HomeScreen({
   const [voiceOpen, setVoiceOpen] = useState(false)
 
   const load = (force = false) => {
-    void ensureReaders(force).then((list) => setReciters(list.slice(0, 12)))
+    void ensureReaders(force).then((list) => setReciters(readersForDisplay(list).slice(0, 12)))
     void ensureSheikhs(force).then((list) => setSheikhs(list.slice(0, 12)))
     void ensureRadios(force).then((list) => setRadios(list.slice(0, 12)))
     setAyah(C.randomAyah())
