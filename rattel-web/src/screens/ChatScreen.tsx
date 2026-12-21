@@ -440,9 +440,12 @@ export function ChatScreen({
       setCardVisible(true)
       return
     }
+    // The bar is hidden only when the card has zero visible pixels. threshold 0 fires as
+    // soon as any part of the card crosses the edge, and a ratio above 0 counts as
+    // visible — 0.18 kept the bar up while a sliver of the card was still on screen.
     const observer = new IntersectionObserver(
-      ([entry]) => setCardVisible(entry.isIntersecting),
-      { root, threshold: 0.18 },
+      ([entry]) => setCardVisible(entry.intersectionRatio > 0),
+      { root, threshold: 0, rootMargin: '0px' },
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -451,6 +454,24 @@ export function ChatScreen({
   // A track with no card in the thread (the one restored after a reload) still
   // needs a bar, so the rule is: show it unless its own card is on screen.
   const showPinned = Boolean(player.current && (!activeId || !cardVisible))
+
+  // A card that is on screen right now must never leave the bar stuck on, whatever the
+  // observer last reported after a sub-pixel scroll.
+  useEffect(() => {
+    if (!showPinned || !activeId) return
+    const el = cardEls.current.get(activeId)
+    if (!el) return
+    const id = window.requestAnimationFrame(() => {
+      const box = el.getBoundingClientRect()
+      const root = scrollRef.current?.getBoundingClientRect()
+      const visible =
+        box.width > 0 &&
+        box.height > 0 &&
+        (!root || (box.bottom > root.top && box.top < root.bottom))
+      if (visible) setCardVisible(true)
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [showPinned, activeId, messages])
 
   const pinnedSub = useMemo(() => {
     const track = player.current
@@ -1032,7 +1053,21 @@ export function ChatScreen({
             animate={{ y: 0, opacity: 1 }}
             exit={reduced ? { opacity: 0 } : { y: 14, opacity: 0 }}
             transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
-            onClick={() => onOpenFullPlayer()}
+            onClick={() => {
+              // Back to the card that owns the track, landed where it was — computed
+              // against the chat's own scroller. scrollIntoView here walked the outer
+              // document and reset the thread to its start.
+              const sc = scrollRef.current
+              const stored = activeId ? cardEls.current.get(activeId) : null
+              const el =
+                stored && stored.isConnected
+                  ? stored
+                  : (Array.from(cardEls.current.values()).find((node) => node.isConnected) ?? null)
+              if (!sc || !el) return
+              const offset =
+                el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 12
+              sc.scrollTo({ top: Math.max(0, offset), behavior: reduced ? 'auto' : 'smooth' })
+            }}
           >
             <Photo src={player.current.image} name={player.current.subtitle} size={36} className="pinned__art" />
             <div className="grow">
