@@ -32,7 +32,13 @@ export type AnswerContext = {
   /** Set while the last answer asked which surah an ayah number belongs to. */
   pending?: PendingAyah | null
   /** A modifier that arrived before there was a verse to apply it to. */
-  pendingModifier?: { reciter?: string; translation?: string | null; tafsir?: string | null } | null
+  pendingModifier?: {
+    reciter?: string
+    /** The rewaya or tilawa word that came with the reader, so a chip keeps it. */
+    rewaya?: string
+    translation?: string | null
+    tafsir?: string | null
+  } | null
   /** How many times the question has been asked in a row without an answer. */
   pendingAsks?: number
 }
@@ -747,9 +753,11 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
       if (!ctx.lastSurah || !ctx.lastAyah) {
         // Nothing to apply it to yet: the modifier waits, and the next verse or surah
         // consumes it. A newer one replaces it, and the question names what it holds.
+        const variantWord = p.rewayaQuery || p.tilawaQuery
         const waiting = {
           ...(ctx.pendingModifier ?? {}),
           ...(reciterWord ? { reciter: reciterWord } : {}),
+          ...(variantWord ? { rewaya: variantWord } : {}),
           ...(languageWord ? { translation: languageWord } : {}),
           ...(tafsirWord ? { tafsir: DEFAULT_TAFSIR } : {}),
         }
@@ -769,31 +777,33 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
           }
         }
         const held = waiting.reciter
-          ? `تمام، ${waiting.reciter}`
+          ? `تمام، ${waiting.reciter}${variantWord ? ' — ' + variantWord : ''}`
           : waiting.translation
             ? `تمام، ${labelOf(waiting.translation)}`
             : waiting.tafsir
               ? 'تمام، التفسير'
               : ''
+        // Tappable choices, each one a request that resolves on its own and carries the
+        // held modifier: the last thing he played here, then two short surahs and the
+        // verse everyone asks for. Only choices that really resolve are offered.
+        const chips: { label: string; query: string }[] = []
+        if (ctx.lastSurah && ctx.lastAyah) {
+          const name = C.surah(ctx.lastSurah)?.name ?? ''
+          chips.push({ label: `الآية ${arabic(ctx.lastAyah)} من ${name}`, query: `${name} ${ctx.lastAyah}` })
+        }
+        chips.push({ label: 'آية الكرسي', query: 'آية الكرسي' })
+        chips.push({ label: 'سورة يوسف', query: 'سورة يوسف' })
+        chips.push({ label: 'سورة الملك', query: 'سورة الملك' })
         return {
           pendingModifier: waiting,
           messages: [
             bot({
-              kind: 'text',
-              lines: [
-                {
-                  text: held
-                    ? `${held} — أي سورة أو آية؟`
-                    : 'قولي الآية الأول، وأنا أطبّق الطلب ده عليها على طول.',
-                  variant: 'body',
-                },
-                {
-                  text: asks >= 1
-                    ? 'اكتب مثلًا: «سورة يوسف» أو «البقرة ٢٥٥» أو «آية الكرسي».'
-                    : 'مثال: «آية الكرسي بصوت المنشاوي»، وبعدها «الحصري» أو «فرنسي» أو «التفسير».',
-                  variant: 'mute',
-                },
-              ],
+              kind: 'chips',
+              line: held
+                ? `${held} — أي سورة أو آية؟`
+                : 'قولي الآية الأول، وأنا أطبّق الطلب ده عليها على طول.',
+              hint: 'اختار من اللي تحت، أو اكتب بنفسك.',
+              items: chips,
             }),
           ],
           robot: 'idle',
@@ -881,10 +891,13 @@ export async function answerFor(raw: string, ctx: AnswerContext): Promise<Answer
       if (miss) return miss
     }
     const named = reciterByName(t, ctx.readers, p.surahNumber)?.name ?? ''
-    const reciter = p.reciterQuery || named || ctx.lastReciter
+    // A pending modifier is spent here too: «الحصري ورش» then a chip must play ورش,
+    // not the reader's default recording.
+    const pending = ctx.pendingModifier ?? null
+    const reciter = p.reciterQuery || named || pending?.reciter || ctx.lastReciter
     // A named rewaya or tilawa both pick the recording: «ورش» and «مرتّل» are not
     // interchangeable with the reader's default file.
-    const variantQuery = p.rewayaQuery || p.tilawaQuery
+    const variantQuery = p.rewayaQuery || p.tilawaQuery || (pending?.reciter ? pending.rewaya ?? '' : '')
     const resolved = resolvePlay(p.surahNumber, reciter, variantQuery, ctx.readers)
     const hasVariant =
       !variantQuery || Boolean(resolved && variantFor(resolved.reciter, ctx.readers, variantQuery))

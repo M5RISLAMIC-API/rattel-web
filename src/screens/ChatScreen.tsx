@@ -838,6 +838,33 @@ export function ChatScreen({
             ))}
           </>
         )
+      case 'chips': {
+        // One-shot: a tapped question spends itself, and a second tap does nothing.
+        const spent = m.used === true
+        return (
+          <>
+            <div className="card__line">{m.line}</div>
+            <div className="card__actions">
+              {m.items.map((item) => (
+                <button
+                  key={item.query}
+                  type="button"
+                  className="chip"
+                  disabled={spent || thinking}
+                  onClick={() => {
+                    if (spent) return
+                    setMessages((prev) => prev.map((msg) => (msg.id === m.id ? { ...msg, used: true } : msg)))
+                    void submit(item.query)
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            {m.hint ? <div className="card__line card__line--dim">{m.hint}</div> : null}
+          </>
+        )
+      }
       case 'notfound':
         return (
           <>

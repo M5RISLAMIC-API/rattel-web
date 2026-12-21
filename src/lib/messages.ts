@@ -8,6 +8,14 @@ export type Suggestion = { label: string; query: string }
 
 export type BotMessage =
   | { kind: 'text'; lines: Line[] }
+  | {
+      kind: 'chips'
+      line: string
+      hint?: string
+      items: { label: string; query: string }[]
+      /** Set once a choice was taken: the question is spent and its chips do nothing. */
+      used?: boolean
+    }
   | { kind: 'greeting'; title: string; sub: string }
   | {
       kind: 'ayah'
