@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { IconAudio, IconBook, IconChat, IconHome, IconVideo } from './Icons'
 
@@ -13,8 +14,23 @@ const TABS: { key: TabKey; label: string; Icon: typeof IconChat }[] = [
 
 export function TabBar({ tab, onChange }: { tab: TabKey; onChange: (tab: TabKey) => void }) {
   const reduced = useReducedMotion()
+  const navRef = useRef<HTMLElement>(null)
+
+  // A pushed page has to stop exactly at the bar. Its height depends on the label
+  // metrics and the safe-area inset, so it is measured rather than guessed.
+  useEffect(() => {
+    const nav = navRef.current
+    const app = nav?.closest('.app') as HTMLElement | null
+    if (!nav || !app) return
+    const apply = () => app.style.setProperty('--tabbar-h', `${Math.round(nav.getBoundingClientRect().height)}px`)
+    apply()
+    const ro = new ResizeObserver(apply)
+    ro.observe(nav)
+    return () => ro.disconnect()
+  }, [])
+
   return (
-    <nav className="tabbar" aria-label="الأقسام">
+    <nav className="tabbar" aria-label="الأقسام" ref={navRef}>
       {TABS.map(({ key, label, Icon }) => {
         const active = key === tab
         return (

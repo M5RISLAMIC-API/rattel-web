@@ -148,6 +148,30 @@ export function ChatScreen({
     scrollToEnd()
   }, [messages, thinking, scrollToEnd])
 
+  // A restored thread lays out in stages — fonts, photos, cards — so the first
+  // scroll lands short of the end and the thread reopens mid-history. Stay pinned
+  // to the newest message while the column grows, until he scrolls away himself.
+  useEffect(() => {
+    const el = scrollRef.current
+    const thread = el?.firstElementChild as HTMLElement | null
+    if (!el || !thread) return
+    let pinned = true
+    const onScroll = () => {
+      pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    const pin = () => {
+      if (pinned) el.scrollTop = el.scrollHeight
+    }
+    const ro = new ResizeObserver(pin)
+    ro.observe(thread)
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      el.removeEventListener('scroll', onScroll)
+    }
+  }, [])
+
   // The thread is only written back once it has been read: a save before the load
   // would overwrite his conversation with the greeting.
   useEffect(() => {

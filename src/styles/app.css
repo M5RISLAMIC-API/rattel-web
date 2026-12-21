@@ -3199,3 +3199,82 @@ input {
   background: var(--card-alt);
   border: 1px solid var(--stroke);
 }
+
+/* =====================================================================
+   1.16.4 — five defects from the live site (390 x 844)
+   ===================================================================== */
+
+/* (1) The app shifted sideways when the voice sheet opened, and typing moved it
+   again. The glow was drawn 30% past both edges, and `overflow: hidden` still
+   makes a box programmatically scrollable, so any focus scroll could slide the
+   whole app. `clip` never creates a scroll container, and the glow is now
+   inside the box. */
+.app {
+  overflow: clip;
+  --tabbar-h: calc(52px + env(safe-area-inset-bottom, 0px));
+}
+
+.app::before {
+  inset: -20% 0 auto 0;
+}
+
+/* (2) Verse metrics. Panorama Naskh advances run about 1.4x Amiri's, so the
+   old 22px line overflowed a 328px column. Sized to fit the column instead. */
+.ayah {
+  padding: 12px 16px;
+}
+
+.ayah__text,
+.reader-tafsir__body.reading-body--arabic {
+  font-size: 18px;
+  line-height: 2.05;
+  max-inline-size: 100%;
+  overflow-wrap: break-word;
+}
+
+.card__quran,
+.hero__ayah,
+.ayah-hero__text,
+.reading-body--arabic {
+  font-size: 19px;
+  line-height: 2.05;
+  max-inline-size: 100%;
+  overflow-wrap: break-word;
+}
+
+.msg .card {
+  max-inline-size: 100%;
+}
+
+@media (min-width: 900px) {
+  .ayah__text {
+    font-size: 23px;
+    max-inline-size: 20em;
+  }
+
+  .card__quran,
+  .hero__ayah,
+  .ayah-hero__text,
+  .reading-body--arabic {
+    font-size: 25px;
+    max-inline-size: 20em;
+  }
+
+  .msg .card {
+    max-inline-size: min(100%, 620px);
+  }
+}
+
+/* (3) A pushed page sat over the tab bar and its verse list took the taps.
+   The page now stops at the bar, and the bar paints above page content. */
+.tabbar {
+  z-index: 55;
+}
+
+.page-overlay {
+  inset: 0 0 var(--tabbar-h, 0px) 0;
+}
+
+.page-overlay__panel .reader {
+  padding-bottom: 28px;
+}

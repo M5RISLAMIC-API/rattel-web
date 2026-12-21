@@ -21,6 +21,9 @@ export function VideosScreen({
   const [channels, setChannels] = useState<Channel[]>([])
   const [cards, setCards] = useState<Record<number, VideoCard[]>>({})
   const [loading, setLoading] = useState(true)
+  // The counts are only true once every channel's list is in; before that a running
+  // total climbs (١٢٦٥ then ١٧٩٦) and a channel without its list reads «قناة».
+  const [countsReady, setCountsReady] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -45,7 +48,10 @@ export function VideosScreen({
           setCards((prev) => ({ ...prev, [channel.id]: found }))
         }),
       )
-      if (alive) setLoading(false)
+      if (alive) {
+        setLoading(false)
+        setCountsReady(true)
+      }
     })()
     return () => {
       alive = false
@@ -60,9 +66,14 @@ export function VideosScreen({
         <div className="grow">
           <div className="chat__title">الفيديو</div>
           <div className="chat__sub">
-            {loading && !total
-              ? 'جارٍ تحميل المقاطع…'
-              : `${arabic(total)} مقطع · ${arabic(channels.length)} قنوات`}
+            {!countsReady ? (
+              <span
+                className="skeleton"
+                style={{ display: 'inline-block', width: 108, height: 12, borderRadius: 6 }}
+              />
+            ) : (
+              `${arabic(total)} مقطع · ${arabic(channels.length)} قنوات`
+            )}
           </div>
         </div>
       </div>
@@ -83,9 +94,9 @@ export function VideosScreen({
                 <span className="grow">
                   <span className="crow__name">{channel.name}</span>
                   <span className="crow__meta">
-                    {cards[channel.id]?.length
+                    {cards[channel.id]
                       ? `${arabic(cards[channel.id].length)} مقطع`
-                      : 'قناة'}
+                      : ''}
                   </span>
                 </span>
                 <span className="list-row__chevron">
